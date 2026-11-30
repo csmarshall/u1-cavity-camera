@@ -96,8 +96,8 @@ class Params:
     lid_t: float = 2.6           # lid plate thickness: the lens-protector groove (ring_h + extra) over ring_floor
     rail_w: float = 0.8          # width of the ledge the PCB edges sit on
     corner_r: float = 2.0        # outer vertical corner radius
-    # Solid block at each end (holds the snap pocket, or the lid screw and its nut). 8.4 is the least
-    # that keeps min_web either side of the nut slot (nut corners along X); validate() checks it.
+    # Solid block at each end (holds the snap pocket, or the lid through-bolt and its nut pocket);
+    # validate() checks the webs beside the nut pocket.
     ear_l: float = 8.4
 
     # --- Closure ---
@@ -118,16 +118,17 @@ class Params:
     # Longest flat bridge allowed in print: the base prints open side down (print_base), so its
     # floor bridges the cavity. 10 mm is a conservative span for PC-GF on a tuned profile.
     max_bridge: float = 10.0
-    # screw options: M3 countersunk through the lid into a hex nut trapped in a slot in each end
-    # block, so nothing cuts its own thread in PC-GF (Charles 2026-11-30; he has M3 x 6 / x 10
-    # countersunk and M3 nuts). The nut slides in from a long side face, corners along X.
+    # screw options: an M3 button head on the lid top, a clearance hole straight through lid and
+    # end block, and the hex nut in a pocket in the case back (Charles 2026-11-30: through-bolt,
+    # nothing cut into PC-GF and no nut slot in the side; he has M3 button heads 6/8/10/12 and
+    # M3 nuts). The nut sits where the screw tip runs min_thread_past_nut past it; the pocket
+    # reaches from the back up to the nut.
     screw_clear_d: float = 3.4   # M3 clearance, lid and base
-    screw_head_d: float = 6.0    # countersink at the lid top: DIN 965 M3 head is 5.5, so it sits just under flush
-    lid_screw_l: float = 10.0    # M3 x 10 countersunk (overall length, head included)
+    screw_head_d: float = 5.7    # ISO 7380 M3 button head diameter (sits on the lid top)
+    lid_screw_l: float = 12.0    # M3 x 12 button head, length under the head
     nut_af: float = 5.5          # M3 hex nut across flats (ISO 4032)
     nut_t: float = 2.4           # M3 hex nut thickness
-    nut_clear: float = 0.2       # nut slot clearance per side
-    nut_web_top: float = 1.2     # plastic between the nut slot ceiling and the lid
+    nut_clear: float = 0.2       # nut pocket clearance per side
     min_thread_past_nut: float = 0.5   # screw tip at least one M3 pitch past the nut
 
     # --- Cable exit ---
@@ -277,17 +278,17 @@ class Params:
         return self.nut_af * 2 / math.sqrt(3)
 
     @property
-    def nut_slot_w(self):
-        """Nut slot width along X (corners along X)."""
-        return self.nut_corner + 2 * self.nut_clear
+    def nut_pocket_d(self):
+        """Corner-to-corner of the hex nut pocket (flats across X, corners along Y)."""
+        return (self.nut_af + 2 * self.nut_clear) * 2 / math.sqrt(3)
 
     @property
     def screw_y_end(self):
         """
-        Y of the cable-end screw for the end exit: just far enough off the cable slot that the nut
-        slot (reaching nut_af / 2 + nut_clear past the screw) keeps a 0.8 mm web to the slot.
+        Y of the cable-end screw for the end exit: the clearance hole keeps a 0.8 mm web to the
+        cable bore, which runs through the same end block.
         """
-        return self.cable_y + self.cable_w / 2 + 0.8 + self.nut_af / 2 + self.nut_clear
+        return self.cable_y + self.cable_w / 2 + 0.8 + self.screw_clear_d / 2
 
     @property
     def screw_pts(self):
@@ -296,21 +297,14 @@ class Params:
         return [(self.out_x0 + self.ear_l / 2, 0.0), (self.out_x1 - self.ear_l / 2, pos_y)]
 
     @property
-    def nut_side(self):
-        """Long face (+1 = +Y, -1 = -Y) the nut slots open on: away from the cable."""
-        if self.cable_exit == "end":
-            return 1 if self.cable_y <= 0 else -1
-        return -self.cable_side
-
-    @property
     def nut_z(self):
-        """(bottom, top) of the nut slots."""
-        top = self.base_h - self.nut_web_top
-        return top - (self.nut_t + 2 * self.nut_clear), top
+        """(bottom, top) of the nut in its pocket, the screw tip min_thread_past_nut below it."""
+        bot = self.lid_screw_tip_z + self.min_thread_past_nut
+        return bot, bot + self.nut_t
 
     @property
     def lid_screw_tip_z(self):
-        """Z of the lid screws' tip (countersunk head flush with the lid top)."""
+        """Z of the lid screws' tip (button head on the lid top)."""
         return self.base_h + self.lid_t - self.lid_screw_l
 
     @property
@@ -420,31 +414,22 @@ def validate(p: Params) -> None:
                 raise ValueError("nozzle covers the cable-end snap release window")
 
     if p.closure == "screw":
-        # Nut slot: inside the end block with a web each side, and the screw goes through the whole
-        # nut and a pitch past it without breaking out of the bottom
-        x_web = (p.ear_l - p.nut_slot_w) / 2
-        if x_web < min_web:
-            raise ValueError(f"nut slot leaves {x_web:.2f} mm either side in the end block; raise ear_l")
-        z_bot, z_top = p.nut_z
+        # Through-bolt: the tip stays inside the case back, the nut pocket keeps a web each side in
+        # the end block and stays clear of the lid seam
         tip = p.lid_screw_tip_z
-        if tip > z_bot - p.min_thread_past_nut:
-            raise ValueError(f"M3 x {p.lid_screw_l:g} ends at z={tip:.2f}, short of the nut (bottom {z_bot:.2f}); use a longer screw")
-        if tip - p.min_thread_past_nut < min_web:
-            raise ValueError(f"M3 x {p.lid_screw_l:g} hole would come within {tip - p.min_thread_past_nut:.2f} mm of the base bottom")
-        if z_bot < p.floor and p.cable_exit != "end":
-            log.debug("Nut slot reaches below the floor top (z %.2f); it is in the solid end block", z_bot)
+        z_bot, z_top = p.nut_z
+        x_web = (p.ear_l - (p.nut_af + 2 * p.nut_clear)) / 2      # flats across X
+        if tip < 0:
+            raise ValueError(f"M3 x {p.lid_screw_l:g} sticks {-tip:.2f} mm out of the case back; use a shorter screw")
+        if x_web < min_web:
+            raise ValueError(f"nut pocket leaves {x_web:.2f} mm either side in the end block; raise ear_l")
+        if z_top + p.nut_clear > p.base_h - min_web:
+            raise ValueError(f"M3 x {p.lid_screw_l:g} is too short: the nut pocket would reach the lid seam")
         for x, y in p.screw_pts:
-            # Countersunk head inside the lid outline
-            if abs(y) + p.screw_head_d / 2 > p.out_w / 2 - 0.4:
-                raise ValueError(f"lid screw head at y={y:.2f} runs off the lid edge")
-        if p.cable_exit == "end":
-            sy = p.screw_pts[1][1]
-            # The nut slot reaches nut_af / 2 + nut_clear past the screw toward the cable slot
-            gap = (sy - p.nut_af / 2 - p.nut_clear) - (p.cable_y + p.cable_w / 2)
-            if gap < min_web - 1e-6:
-                raise ValueError(f"cable-end nut slot is only {gap:.2f} mm from the cable slot")
-        log.debug("Lid screws M3 x %g: tip z=%.2f, nut slot z %.2f..%.2f, %.2f past the nut, %.2f mm webs",
-                  p.lid_screw_l, tip, z_bot, z_top, z_bot - tip, x_web)
+            if abs(y) + p.screw_head_d / 2 > p.out_w / 2:
+                raise ValueError(f"lid screw head at y={y:.2f} hangs off the lid edge")
+        log.debug("Lid screws M3 x %g button head: tip z=%.2f, nut z %.2f..%.2f in a pocket from the back, %.2f mm webs",
+                  p.lid_screw_l, tip, z_bot, z_top, x_web)
     else:
         # Cantilever strain at full deflection: eps = 1.5 * t * delta / L^2
         strain = 1.5 * p.hook_t * p.barb_h / p.hook_len ** 2
@@ -628,16 +613,14 @@ def build_base(p: Params) -> cq.Workplane:
         log.debug("Side slot x=%.1f on %s wall", p.cable_x, "+Y" if p.cable_side > 0 else "-Y")
 
     if p.closure == "screw":
-        z_hole = p.lid_screw_tip_z - p.min_thread_past_nut
-        z_bot, z_top = p.nut_z
+        _, z_top = p.nut_z
         for x, y in p.screw_pts:
+            # Clearance hole all the way through, and a hex pocket from the back up to the nut
             base = base.cut(cq.Workplane().add(cq.Solid.makeCylinder(
-                p.screw_clear_d / 2, p.base_h - z_hole + 1, pnt=cq.Vector(x, y, z_hole), dir=cq.Vector(0, 0, 1))))
-            # Nut slot from the long face, past the screw axis by half the nut's flats
-            y_in = y - p.nut_side * (p.nut_af / 2 + p.nut_clear)
-            base = base.cut(_box(x - p.nut_slot_w / 2, x + p.nut_slot_w / 2, y_in, p.nut_side * (p.out_w / 2 + 1),
-                                 z_bot, z_top))
-        log.debug("Lid screw holes at %s, nut slots from the %s face", p.screw_pts, "+Y" if p.nut_side > 0 else "-Y")
+                p.screw_clear_d / 2, p.base_h + 2, pnt=cq.Vector(x, y, -1), dir=cq.Vector(0, 0, 1))))
+            base = base.cut(cq.Workplane("XY", origin=(x, y, -1)).transformed(rotate=(0, 0, 30))
+                            .polygon(6, p.nut_pocket_d).extrude(z_top + p.nut_clear + 1))
+        log.debug("Lid through-bolts at %s, nut pockets from the back to z=%.2f", p.screw_pts, z_top + p.nut_clear)
     else:
         for h in p.hooks():
             half = p.hook_w / 2 + p.hook_clear
@@ -695,15 +678,12 @@ def build_lid(p: Params) -> cq.Workplane:
         lid = lid.cut(build_slip_recess(p))
 
     if p.closure == "screw":
-        # Countersunk so flat-head screws sit flush with the lid top. Explicit solids: a face
-        # workplane put cskHole 2.85 mm off in X (base pilots too), breaking the +X hole out of the end face
-        z_top = z0 + p.lid_t
+        # Clearance holes for the button heads, as explicit solids: a face workplane once put the
+        # holes 2.85 mm off in X (base pilots too), breaking the +X hole out of the end face
         for x, y in p.screw_pts:
-            csk = cq.Solid.makeCone(p.screw_head_d / 2 + 0.01, 0, p.screw_head_d / 2 + 0.01,
-                                    pnt=cq.Vector(x, y, z_top + 0.01), dir=cq.Vector(0, 0, -1))
             hole = cq.Solid.makeCylinder(p.screw_clear_d / 2, p.lid_t + 2, pnt=cq.Vector(x, y, z0 - 1),
                                          dir=cq.Vector(0, 0, 1))
-            lid = lid.cut(cq.Workplane().add(csk)).cut(cq.Workplane().add(hole))
+            lid = lid.cut(cq.Workplane().add(hole))
     else:
         for h in p.hooks():
             lid = lid.union(_hook(p, h))
@@ -875,14 +855,14 @@ def self_check(p: Params, base: cq.Workplane, lid: cq.Workplane) -> None:
         if abs(got - want) > 0.01 * want:
             raise RuntimeError(f"base half + lid half ({got:.1f} mm^3) do not rebuild the nozzle ({want:.1f} mm^3)")
     if p.closure == "screw":
-        # Each lid screw (M3 shank, tip to lid top) and its nut, seated mid-slot, must sit in free space
+        # Each lid screw (M3 shank, tip to lid top) and its nut, in place, must sit in free space
         z_bot, _ = p.nut_z
         for i, (x, y) in enumerate(p.screw_pts):
             shank = cq.Workplane().add(cq.Solid.makeCylinder(
-                1.5, p.base_h + p.lid_t - (p.screw_head_d - p.screw_clear_d) / 2 - p.lid_screw_tip_z,
+                1.5, p.base_h + p.lid_t - p.lid_screw_tip_z,
                 pnt=cq.Vector(x, y, p.lid_screw_tip_z), dir=cq.Vector(0, 0, 1)))
-            nut = (cq.Workplane("XY", origin=(x, y, z_bot + p.nut_clear))
-                   .polygon(6, p.nut_corner).extrude(p.nut_t))       # corners along X, as the slot expects
+            nut = (cq.Workplane("XY", origin=(x, y, z_bot)).transformed(rotate=(0, 0, 30))
+                   .polygon(6, p.nut_corner).extrude(p.nut_t))       # flats across X, as the pocket
             checks.update({f"screw {i} vs base": shank.intersect(base), f"screw {i} vs lid": shank.intersect(lid),
                            f"nut {i} vs base": nut.intersect(base), f"nut {i} vs lid": nut.intersect(lid)})
     for name, solid in checks.items():

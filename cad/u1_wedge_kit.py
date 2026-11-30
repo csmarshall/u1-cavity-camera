@@ -63,11 +63,11 @@ class KitParams:
     # tuck back into the gap; costs depth). The viewer compares several.
     drop: float = 0.0
     # Charles's pick in the Pose explorer (2026-11-24): angle_deg, dy_mm, dz_mm (+ up), camera_shift_mm,
-    # and the case variant:turn (end:0 = cable out of the bottom end face, 2.4 mm to the +X side, heading
-    # Y- toward the wall; Charles 2026-11-30, was side-Y:0 then side+Y:180).
+    # and the case variant:turn (side+Y:180 = cable out of the +X side face by the top end, the X+ Y+
+    # corner, at the lid seam; Charles 2026-11-30, back to his first pick after trying end:0 and side-Y:0).
     # Shift 35 is the slide-test reading (Charles, 2026-11-30). --pose defaults to it and the viewer's explorer opens on it.
     chosen_pose: Tuple[float, float, float, float] = (45.0, 17.5, 0.0, 35.0)
-    chosen_case: str = "end:0"
+    chosen_case: str = "side+Y:180"
     viewer_drops: Tuple[float, ...] = (0.0,)   # raising/lowering was compared and dropped (Charles: keep position)
     # Dovetail rail on the plate (profile in YZ, running along X)
     rail_base_w: float = 8.0         # width at the plate face (Z)
@@ -968,6 +968,13 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     log.debug("Wedge material inside the case outline: %.4f mm^3 (added %.1f mm^3 behind the case back)", inside, _vol(added))
     if inside > 1e-3:
         raise RuntimeError(f"the built-in wedge reaches into the case ({inside:.3f} mm^3)")
+    # The lid's nuts drop into pockets in the case back: the wedge must leave each one open
+    for x, y in p.screw_pts:
+        mouth = (cq.Workplane("XY", origin=(x, y, -40)).transformed(rotate=(0, 0, 30))
+                 .polygon(6, p.nut_pocket_d + 1.0).extrude(40.01))
+        blocked = _ivol(mouth, added)
+        if blocked > 1e-3:
+            raise RuntimeError(f"the built-in wedge covers the nut pocket at x={x:.1f} ({blocked:.3f} mm^3)")
     if len(plate.solids().vals()) != 1 or not plate.val().isValid():
         raise RuntimeError("plate is not a single valid solid")
     # Pose checks: the wedge against the cover, plate, toolhead and window and round the rail; the
@@ -1188,8 +1195,8 @@ def main() -> None:
                          "scale, to find the right elevation by hand. Same four numbers as --pose (the shift is "
                          "the nominal); bare --slide-test uses KitParams.chosen_pose.")
     ap.add_argument("--case", default=KitParams.chosen_case,
-                    help="case variant and turn for --pose, VARIANT:0|180 (default end:0 = cable out the bottom "
-                         "end face on the +X side, heading Y-)")
+                    help="case variant and turn for --pose, VARIANT:0|180 (default side+Y:180 = cable out the +X "
+                         "side face by the top end, the X+ Y+ corner)")
     ap.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"),
                     choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     args = ap.parse_args()
