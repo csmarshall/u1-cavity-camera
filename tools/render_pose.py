@@ -1,4 +1,9 @@
-"""Section + iso of the slide TEST mount (wedge with detent tongue, plate, thick-floor case) with the cover, toolhead and window keep-outs (world). Sections at both slide-travel ends and the nominal shift. POSE_CASE=VARIANT:0|180 picks the case (default side+Y:180)."""
+"""
+Section + iso of the mount (plate, wedge, thick-floor case) with the cover, toolhead and window keep-outs (world).
+Default: the slide TEST mount (wedge with detent tongue), sections at both slide-travel ends and the nominal shift.
+--final: the keyed FINAL mount at SHIFT (what --pose prints), one section, an iso and a cable-end close-up.
+POSE_CASE=VARIANT:0|180 picks the case (default KitParams.chosen_case).
+"""
 import argparse, os, sys, logging
 R = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path[:0] = [R + "/cad", R + "/tools"]
@@ -8,11 +13,12 @@ import u1_wedge_kit as uk
 import render_previews as rp
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("pose", type=float, nargs=4, metavar=("ANGLE", "DY", "DZ", "SHIFT"))
+ap.add_argument("--final", action="store_true", help="render the keyed final instead of the slide test")
 ap.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "WARNING"))
 args = ap.parse_args()
 logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
 a, dy, dz, s = args.pose
-vname, rot = os.environ.get("POSE_CASE", "side+Y:180").rsplit(":", 1)
+vname, rot = os.environ.get("POSE_CASE", uk.KitParams().chosen_case).rsplit(":", 1)
 rot = int(rot)
 kit = uk.Kit(uk.KitParams())
 plate = kit.build_plate()
@@ -20,11 +26,38 @@ kit.set_drop(-dz); kit.shift = s; kit.g.axis_Y = dy
 cp = kit.direct_params(vname)
 kit.half_w = cp.out_w / 2
 lid = case.build_lid(cp)
+out = R + "/docs/renders"
+
+
+def keepouts():
+    return [rp.Layer("cover", kit.g.to_world(kit.g.cover()).intersect(uk._box(-40, 40, -40, 40, -80, 40)).val(), 0.35),
+            rp.Layer("toolhead keep-out", kit.toolhead().intersect(uk._box(-40, 40, -40, 60, -80, 40)).val(), 0.35),
+            rp.Layer("window keep-out", kit.window().intersect(uk._box(-40, 40, 0, 60, 0, 48)).val(), 0.35)]
+
+
+if args.final:
+    kit.slide = None
+    wedge = kit.build_wedge(a)
+    base = kit.build_direct_base(vname)
+    L = [rp.Layer("mount", wedge.val()), rp.Layer("plate", plate.val()),
+         rp.Layer("base", kit.posed(kit.to_mount_frame(base, rot), a).val()),
+         rp.Layer("lid", kit.posed(kit.to_mount_frame(lid, rot), a).val())]
+    if cp.use_cap:
+        L.append(rp.Layer("cable", kit.posed(kit.to_mount_frame(case.build_cable_cap(cp), rot), a).val()))
+    n_parts = len(L)
+    tag = f"final_{a:g}_dy{dy:g}_dz{dz:g}_shift{s:g}"
+    rp.render_section(L + keepouts(), "x", 0.0, f"Final mount {a:g} deg, dy {dy:g}, shift {s:g} mm, case {vname}:{rot}: "
+                      "centreline section", out + f"/{tag}_section.png")
+    rp.render_iso(L[:n_parts], f"Final mount {a:g} deg, dy {dy:g}, shift {s:g} mm, case {vname}:{rot}",
+                  out + f"/{tag}_iso.png", elev=15, azim=-30)
+    rp.render_iso(L[:n_parts] + keepouts(), f"Final mount from below: cable end vs the cover and toolhead keep-out",
+                  out + f"/{tag}_below_iso.png", elev=-25, azim=-60)
+    print("wrote", out)
+    sys.exit(0)
 outer = [kit.to_mount_frame(x, rot) for x in [case.build_base(cp), lid] + ([case.build_cable_cap(cp)] if cp.use_cap else [])]
 sl = kit.setup_slide(a, vname, rot, outer)
 wedge = kit.build_wedge(a)
 base = kit.build_direct_base(vname)
-out = R + "/docs/renders"
 import math
 for label, shift in (("min", math.ceil(sl["s_min"])), ("nominal", s), ("max", math.floor(sl["s_max"]))):
     kit.shift = shift
