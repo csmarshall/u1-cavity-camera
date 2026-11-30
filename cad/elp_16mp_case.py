@@ -190,7 +190,15 @@ class Params:
     # the lid is cut straight through at that radius (lens_clear_r) under the conical window
     ledge_lens_clear: float = 0.9
     ledge_end_clear: float = 0.5    # gap between the ledge ends and the cavity ends
-    ledge_preload: float = 0.1   # ledges stop this far short of the PCB (print tolerance)
+    # Soft hold-down (Charles, 2026-11-30: parts run to the board's edges): the rigid ledges stop
+    # tpu_pad_h above the board and a TPU pad, co-printed with the lid on the U1's second toolhead
+    # and keyed into the ledge, carries on down and squeezes tpu_preload onto the board, conforming
+    # over the edge parts. ASSUMED: no part within the ledge width of an edge is taller than
+    # tpu_pad_h (the rigid ledge would touch it).
+    tpu_pad_h: float = 3.0       # rigid ledge stops this far above the board top
+    tpu_preload: float = 0.3     # pad reaches this far past the board top (compression)
+    tpu_key_w: float = 1.0       # key from the pad up into a slot in the ledge
+    tpu_key_h: float = 1.0
 
     # --- Labels, engraved inside both parts (Charles, 2026-11-30) ---
     # So whoever has the case knows which camera goes in it, and which part is which: the model
@@ -899,29 +907,47 @@ def build_head_braces(p: Params) -> cq.Workplane:
     return out
 
 
+def _ledge_band(p: Params, side: int):
+    """(y_wall, y_inner) of the hold-down band on one side: ledge_gap off the wall, ledge_w + gusset wide."""
+    y_wall = side * (p.cav_w / 2 - p.ledge_gap)
+    return y_wall, y_wall - side * (p.ledge_w + p.ledge_gusset)
+
+
 def build_ledges(p: Params) -> cq.Workplane:
     """
-    Hold-down ledges hanging from the lid along both long cavity walls, ledge_gap off the wall,
-    stopping ledge_preload above the PCB, with a 45 deg gusset at the root. Profile in (y, z),
-    extruded along X over each run in ledge_xs.
+    Rigid hold-down ledges hanging from the lid along both long cavity walls, ledge_gap off the wall,
+    ledge_w + ledge_gusset thick, stopping tpu_pad_h above the board (the TPU pads go the rest of
+    the way) with a slot along the tip for the pad's key. Extruded along X over each run in ledge_xs.
     """
-    z0 = p.base_h
-    z_tip = p.z_pcb_top + p.ledge_preload
+    z0, z_pad = p.base_h, p.z_pcb_top + p.tpu_pad_h
     out = None
     for side in (1, -1):
-        y_wall = side * (p.cav_w / 2 - p.ledge_gap)
-        y_tip = y_wall - side * p.ledge_w
-        y_root = y_tip - side * p.ledge_gusset
-        # Thick (ledge_w + ledge_gusset) from the lid down to the top of the module block, thin for the
-        # last stretch to the board. ASSUMED: nothing else on the board is taller than the block, so
-        # only the PCB's edge band sees the thin tip. As printed (lid face down) it narrows upward.
-        z_mid = min(p.z_pcb_top + p.lens_block_h + 0.2, z0 - p.ledge_gusset)
-        prof = [(y_wall, z0 + 0.01), (y_wall, z_tip), (y_tip, z_tip), (y_tip, z_mid), (y_root, z_mid), (y_root, z0 + 0.01)]
+        y_wall, y_in = _ledge_band(p, side)
+        yc = (y_wall + y_in) / 2
         for x0, x1 in p.ledge_xs:
-            run = cq.Workplane("YZ", origin=(x0, 0, 0)).polyline(prof).close().extrude(x1 - x0)
+            run = _box(x0, x1, y_wall, y_in, z_pad, z0 + 0.01)
+            run = run.cut(_box(x0 - 1, x1 + 1, yc - p.tpu_key_w / 2, yc + p.tpu_key_w / 2, z_pad - 0.01, z_pad + p.tpu_key_h))
             out = run if out is None else out.union(run)
-    log.debug("Ledges %.2f mm tall, %.1f mm thick down to z=%.2f then %.1f mm, runs %s", z0 - z_tip,
-              p.ledge_w + p.ledge_gusset, z_mid, p.ledge_w, p.ledge_xs)
+    log.debug("Ledges: rigid %.2f mm, %.1f mm thick, stop %.1f mm above the board; runs %s", z0 - z_pad,
+              p.ledge_w + p.ledge_gusset, p.tpu_pad_h, p.ledge_xs)
+    return out
+
+
+def build_tpu_pads(p: Params) -> cq.Workplane:
+    """
+    The TPU hold-down pads (a second part of the lid, printed in TPU in the same job): under each
+    ledge run, the band's width, from the ledge down to tpu_preload past the board top, with a key
+    up into the ledge's slot. Assembled position, case frame.
+    """
+    z_pad, z_bot = p.z_pcb_top + p.tpu_pad_h, p.z_pcb_top - p.tpu_preload
+    out = None
+    for side in (1, -1):
+        y_wall, y_in = _ledge_band(p, side)
+        yc = (y_wall + y_in) / 2
+        for x0, x1 in p.ledge_xs:
+            pad = _box(x0, x1, y_wall, y_in, z_bot, z_pad).union(
+                _box(x0, x1, yc - p.tpu_key_w / 2, yc + p.tpu_key_w / 2, z_pad - 0.01, z_pad + p.tpu_key_h))
+            out = pad if out is None else out.union(pad)
     return out
 
 
@@ -1091,6 +1117,15 @@ def self_check(p: Params, base: cq.Workplane, lid: cq.Workplane) -> None:
     if p.model_label:
         check_label(p, "lid", lid)
         check_label(p, "case", base)
+    pads = build_tpu_pads(p)
+    pcb = _box(-p.pcb_l / 2, p.pcb_l / 2, -p.pcb_w / 2, p.pcb_w / 2, p.z_pcb_bottom, p.z_pcb_top)
+    checks["TPU pads vs lid"] = pads.intersect(lid)
+    checks["TPU pads vs camera module (above the board)"] = pads.intersect(module.cut(pcb))
+    checks["TPU pads vs base"] = pads.intersect(base)
+    pressed = sum(s_.Volume() for s_ in pads.intersect(pcb).solids().vals())
+    log.debug("TPU pads press %.2f mm^3 into the board (preload %.2f mm)", pressed, p.tpu_preload)
+    if pressed <= 0:
+        raise RuntimeError("TPU pads do not reach the board")
     if p.lens_ring:
         # A typical protector seats on the ring with its skirt in the groove, touching nothing else
         checks["protector vs lid"] = mock_protector(p).intersect(lid)
@@ -1191,6 +1226,7 @@ def main() -> None:
     }
     exports["elp_16mp_size_mockup.stl"] = build_size_mockup(p)
     exports["view_base.stl"] = base
+    exports["elp_16mp_lid_tpu.stl"] = print_lid(p, build_tpu_pads(p))   # same frame as the lid: load both as one object
     if p.lens_ring:
         exports["view_protector.stl"] = mock_protector(p)
     # Iteration STEP: named, coloured bodies in assembled position, case coordinates

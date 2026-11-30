@@ -44,7 +44,7 @@ FIG_W_IN, FIG_DPI = 12.0, 130
 ISO_ELEV, ISO_AZIM = 28.0, -60.0   # camera above, in front of the -Y face, +X end to the right
 ISO_PX_W, ISO_PX_H = 1600, 900
 PART_COLOURS = {"base": "#4f81bd", "lid": "#e0a040", "module": "#59a14f", "mount": "#b05fa0",
-                "cable": "#222222", "cover": "#9fd7ff", "cradle": "#8a8a8a", "fov": "#e04b4b",
+                "cable": "#222222", "cover": "#9fd7ff", "TPU pad": "#3fbf9f", "cradle": "#8a8a8a", "fov": "#e04b4b",
                 "bolt + nut": "#c8b020"}
 
 
@@ -282,6 +282,10 @@ def views(p: case.Params, base_part: cq.Workplane = None) -> Dict[str, Callable[
         # Through the lens: rails, PCB seat, cone window
         "section_lens": lambda out: render_section(
             asm, "x", p.lens_x, "Lens: rails, PCB seat, FOV cone", out),
+        "section_hold_down": lambda out: render_section(
+            asm + [Layer("TPU pad", case.build_tpu_pads(p).val())], "x", (p.ledge_xs[0][0] + p.ledge_xs[0][1]) / 2,
+            f"Hold-down: rigid ledges stop {p.tpu_pad_h:g} mm above the board, co-printed TPU pads squeeze "
+            f"{p.tpu_preload:g} mm onto its edges", out),
         "section_lens_long": lambda out: render_section(
             asm, "y", p.lens_y, f"Lens, along the case: lid cut straight through at r={p.lens_clear_r:.1f}, ledges stop there", out),
         "lid_label_underside": lambda out: render_iso(

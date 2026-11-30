@@ -1006,10 +1006,13 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     tag = f"{angle:g}deg_dy{dy:g}_dz{dz:g}_shift{shift:g}"
     vtag = vname.replace("+", "p").replace("-", "m")
     ptag = "" if p.protector_phone == KitParams.protector_phone else f"_{p.protector_phone}"
+    pads = case.build_tpu_pads(p)
     files = {f"pose_casewedge_{vtag}_{tag}{ptag}.stl": case.print_base(p, body),
-             f"pose_lid_{vtag}{ptag}.stl": case.print_lid(p, lid)}
+             f"pose_lid_{vtag}{ptag}.stl": case.print_lid(p, lid),
+             # TPU pads in the lid's own print frame: load both STLs as one object, TPU on this part
+             f"pose_lid_{vtag}{ptag}_tpu.stl": case.print_lid(p, pads)}
     # The viewer's "Case only" view shows the final too (assembled, case frame)
-    view_files = {"view_base.stl": body, "view_lid.stl": lid, "view_module.stl": case.mock_module(p),
+    view_files = {"view_base.stl": body, "view_lid.stl": lid.union(pads), "view_module.stl": case.mock_module(p),
                   "view_protector.stl": case.mock_protector(p)}
     # Every file lands in print orientation, on the bed (the lid was once exported as assembled)
     for name, shape in files.items():
