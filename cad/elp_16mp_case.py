@@ -77,9 +77,10 @@ class Params:
     lens_ring: bool = True
     lens_ring_d: float = 16.20   # iPhone 17 Pro rear camera ring
     lens_ring_h: float = 1.88    # ring height over the camera plateau (same drawing): no skirt is longer
-    # Radial room for a protector's metal skirt outside the ring. Generous on purpose (Charles,
-    # 2026-11-30): brands differ in skirt OD; only the ring replica (lens_ring_d) has to match
-    ring_skirt_w: float = 3.0
+    # Spare room outside a typical protector's skirt (protector_skirt_t), so other brands fit: only
+    # the ring replica (lens_ring_d) has to match. Charles picked 1.5 mm (2026-11-30) from a
+    # comparison of 1.0 / 1.5 / 2.4 (head D21.4 / 22.4 / 24.2).
+    skirt_spare: float = 1.5
     ring_groove_extra: float = 0.1   # groove this much deeper than the ring is tall
     ring_head_wall: float = 1.0  # lid material outside the groove
     ring_floor: float = 0.6      # lid left above the groove
@@ -326,6 +327,11 @@ class Params:
     def lens_clear_r(self):
         """Radius of the straight-through clearance round the lens block, in the lid under the window."""
         return self.lens_block / 2 + self.ledge_lens_clear
+
+    @property
+    def ring_skirt_w(self):
+        """Radial width of the protector-skirt groove: a typical skirt plus skirt_spare."""
+        return self.protector_skirt_t + self.skirt_spare
 
     @property
     def ring_head_r(self):
