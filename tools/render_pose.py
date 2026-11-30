@@ -38,7 +38,7 @@ def keepouts():
 if args.final:
     kit.slide = None
     wedge = kit.build_wedge(a)
-    base = kit.build_direct_base(vname)
+    base = kit.build_direct_base(vname, kit.direct_key_xs(a), rot)
     L = [rp.Layer("mount", wedge.val()), rp.Layer("plate", plate.val()),
          rp.Layer("base", kit.posed(kit.to_mount_frame(base, rot), a).val()),
          rp.Layer("lid", kit.posed(kit.to_mount_frame(lid, rot), a).val())]
@@ -48,6 +48,12 @@ if args.final:
     tag = f"final_{a:g}_dy{dy:g}_dz{dz:g}_shift{s:g}"
     rp.render_section(L + keepouts(), "x", 0.0, f"Final mount {a:g} deg, dy {dy:g}, shift {s:g} mm, case {vname}:{rot}: "
                       "centreline section", out + f"/{tag}_section.png")
+    # Close-up through the key screws (world X = 0 is the case's centre plane: screw axes and nut slots)
+    c = wedge.val().BoundingBox()
+    crop = uk._box(-30, 30, c.ymin - 2, c.ymax + 6, c.zmin - 2, c.zmax + 6)
+    rp.render_section([rp.Layer(l.name, l.shape.intersect(crop.val())) for l in L[:3]], "x", 0.0,
+                      f"Key joint: M3 x {kit.kp.key_screw_l:g} button heads from inside the case into nuts trapped in the wedge",
+                      out + f"/{tag}_keys_section.png")
     rp.render_iso(L[:n_parts], f"Final mount {a:g} deg, dy {dy:g}, shift {s:g} mm, case {vname}:{rot}",
                   out + f"/{tag}_iso.png", elev=15, azim=-30)
     rp.render_iso(L[:n_parts] + keepouts(), f"Final mount from below: cable end vs the cover and toolhead keep-out",

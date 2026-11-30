@@ -51,6 +51,7 @@ class Params:
     pcb_t: float = 1.0           # bare PCB thickness
     lens_x: float = 0.0          # lens centre offset from board centre along X
     lens_y: float = 0.0          # lens centre offset from board centre along Y
+    lens_block: float = 8.0      # ASSUMED square AF lens block on the board (mock, and the hold-down ledge gap)
 
     # --- Optics (HFOV published, rest assumed) ---
     hfov_deg: float = 97.0       # published horizontal FOV
@@ -80,7 +81,9 @@ class Params:
     lid_t: float = 1.6           # lid plate thickness
     rail_w: float = 0.8          # width of the ledge the PCB edges sit on
     corner_r: float = 2.0        # outer vertical corner radius
-    ear_l: float = 7.5           # solid block at each end (holds the snap pocket or screw)
+    # Solid block at each end (holds the snap pocket, or the lid screw and its nut). 8.4 is the least
+    # that keeps min_web either side of the nut slot (nut corners along X); validate() checks it.
+    ear_l: float = 8.4
 
     # --- Closure ---
     closure: str = "screw"       # "screw" (default since PC-GF: nothing flexes) or "snap" (hooks need ~2% strain)
@@ -97,12 +100,17 @@ class Params:
     # Allowed repeated-flex strain for the print material. Charles prints in PC-GF (2026-11-24): printed
     # 30% GF-PC breaks at ~2.5% (Owens Corning XSTRAND GF30-PC TDS), so flexures get ~1%. PETG/ASA was 2%.
     max_strain: float = 0.01
-    # screw options (M2 self-tapping or M2 machine screw into plastic)
-    screw_pilot_d: float = 1.7   # pilot in base (use 3.2 for M2 heat-set inserts)
-    screw_clear_d: float = 2.4   # clearance in lid
-    screw_head_d: float = 4.0    # countersink diameter for M2 90-deg flat head (ISO 7046 head ~3.8)
-    screw_depth: float = 7.0     # pilot depth (M2 x 6 or x 8 flat head)
-    screw_y_end: float = 3.4     # Y position of the screw on the cable end
+    # screw options: M3 countersunk through the lid into a hex nut trapped in a slot in each end
+    # block, so nothing cuts its own thread in PC-GF (Charles 2026-11-30; he has M3 x 6 / x 10
+    # countersunk and M3 nuts). The nut slides in from a long side face, corners along X.
+    screw_clear_d: float = 3.4   # M3 clearance, lid and base
+    screw_head_d: float = 6.0    # countersink at the lid top: DIN 965 M3 head is 5.5, so it sits just under flush
+    lid_screw_l: float = 10.0    # M3 x 10 countersunk (overall length, head included)
+    nut_af: float = 5.5          # M3 hex nut across flats (ISO 4032)
+    nut_t: float = 2.4           # M3 hex nut thickness
+    nut_clear: float = 0.2       # nut slot clearance per side
+    nut_web_top: float = 1.2     # plastic between the nut slot ceiling and the lid
+    min_thread_past_nut: float = 0.5   # screw tip at least one M3 pitch past the nut
 
     # --- Cable exit ---
     cable_exit: str = "end"      # "end" (+X short side), "side_end" (long wall at the +X bay, with nozzle), or "side" (legacy long-wall slot)
@@ -134,11 +142,15 @@ class Params:
     cable_side: int = 1          # side / side_end wall: +1 = +Y, -1 = -Y
     side_exit_gap: float = 0.3   # side_end: bore clearance past the board stop nubs
 
-    # --- PCB hold-down ribs on the lid (press on the PCB long edges) ---
-    rib_xs: tuple = (-20.0, 20.0)  # rib centres along X; move if they foul a component
-    rib_l: float = 5.0
-    rib_w: float = 0.7
-    rib_preload: float = 0.1     # ribs stop this far short of the PCB (print tolerance)
+    # --- PCB hold-down ledges on the lid (press on the PCB long edges) ---
+    # Continuous ledges along each long cavity wall, broken only around the lens block. They
+    # replace four 0.7 x 5 mm ribs that snapped off in PC-GF (Charles, 2026-11-30).
+    ledge_w: float = 1.0         # ledge width at its tip (covers the PCB's outer edge band)
+    ledge_gusset: float = 1.0    # 45 deg fillet-like gusset at the root, under the lid
+    ledge_gap: float = 0.15      # clearance to the cavity wall (also locates the lid across Y)
+    ledge_lens_clear: float = 0.5   # gap between the ledge ends and the lens block
+    ledge_end_clear: float = 0.5    # gap between the ledge ends and the cavity ends
+    ledge_preload: float = 0.1   # ledges stop this far short of the PCB (print tolerance)
 
     # --- Snap test coupon ---
     # The hooks flex across FDM layer lines (lid prints face down, arms stand
@@ -247,10 +259,54 @@ class Params:
     def nozzle_l(self): return self.nozzle_collar_l + self.nozzle_ridges * self.ridge_pitch + 0.5
 
     @property
+    def nut_corner(self):
+        """Hex nut corner-to-corner."""
+        return self.nut_af * 2 / math.sqrt(3)
+
+    @property
+    def nut_slot_w(self):
+        """Nut slot width along X (corners along X)."""
+        return self.nut_corner + 2 * self.nut_clear
+
+    @property
+    def screw_y_end(self):
+        """
+        Y of the cable-end screw for the end exit: just far enough off the cable slot that the nut
+        slot (reaching nut_af / 2 + nut_clear past the screw) keeps a 0.8 mm web to the slot.
+        """
+        return self.cable_y + self.cable_w / 2 + 0.8 + self.nut_af / 2 + self.nut_clear
+
+    @property
     def screw_pts(self):
         """Absolute (x, y) of both lid screws."""
         pos_y = self.screw_y_end if self.cable_exit == "end" else 0.0
         return [(self.out_x0 + self.ear_l / 2, 0.0), (self.out_x1 - self.ear_l / 2, pos_y)]
+
+    @property
+    def nut_side(self):
+        """Long face (+1 = +Y, -1 = -Y) the nut slots open on: away from the cable."""
+        if self.cable_exit == "end":
+            return 1 if self.cable_y <= 0 else -1
+        return -self.cable_side
+
+    @property
+    def nut_z(self):
+        """(bottom, top) of the nut slots."""
+        top = self.base_h - self.nut_web_top
+        return top - (self.nut_t + 2 * self.nut_clear), top
+
+    @property
+    def lid_screw_tip_z(self):
+        """Z of the lid screws' tip (countersunk head flush with the lid top)."""
+        return self.base_h + self.lid_t - self.lid_screw_l
+
+    @property
+    def ledge_xs(self):
+        """[(x0, x1), ...] of the hold-down ledge runs: the board pocket less the lens block."""
+        lens0 = self.lens_x - self.lens_block / 2 - self.ledge_lens_clear
+        lens1 = self.lens_x + self.lens_block / 2 + self.ledge_lens_clear
+        x0, x1 = self.cav_x0 + self.ledge_end_clear, self.cav_l / 2 - self.ledge_end_clear
+        return [r for r in ((x0, lens0), (lens1, x1)) if r[1] - r[0] > 1.0]
 
     def hooks(self):
         """One dict per hook: direction (+1 = +X end), Y centre, and key X/Z planes."""
@@ -331,13 +387,31 @@ def validate(p: Params) -> None:
                 raise ValueError("nozzle covers the cable-end snap release window")
 
     if p.closure == "screw":
-        if p.screw_depth >= p.base_h - 0.8:
-            raise ValueError("screw_depth would break through the base floor")
+        # Nut slot: inside the end block with a web each side, and the screw goes through the whole
+        # nut and a pitch past it without breaking out of the bottom
+        x_web = (p.ear_l - p.nut_slot_w) / 2
+        if x_web < min_web:
+            raise ValueError(f"nut slot leaves {x_web:.2f} mm either side in the end block; raise ear_l")
+        z_bot, z_top = p.nut_z
+        tip = p.lid_screw_tip_z
+        if tip > z_bot - p.min_thread_past_nut:
+            raise ValueError(f"M3 x {p.lid_screw_l:g} ends at z={tip:.2f}, short of the nut (bottom {z_bot:.2f}); use a longer screw")
+        if tip - p.min_thread_past_nut < min_web:
+            raise ValueError(f"M3 x {p.lid_screw_l:g} hole would come within {tip - p.min_thread_past_nut:.2f} mm of the base bottom")
+        if z_bot < p.floor and p.cable_exit != "end":
+            log.debug("Nut slot reaches below the floor top (z %.2f); it is in the solid end block", z_bot)
+        for x, y in p.screw_pts:
+            # Countersunk head inside the lid outline
+            if abs(y) + p.screw_head_d / 2 > p.out_w / 2 - 0.4:
+                raise ValueError(f"lid screw head at y={y:.2f} runs off the lid edge")
         if p.cable_exit == "end":
             sy = p.screw_pts[1][1]
-            gap = abs(sy - p.cable_y) - p.cable_w / 2 - p.screw_pilot_d / 2
-            if gap < min_web:
-                raise ValueError(f"end screw is only {gap:.2f} mm from the cable slot")
+            # The nut slot reaches nut_af / 2 + nut_clear past the screw toward the cable slot
+            gap = (sy - p.nut_af / 2 - p.nut_clear) - (p.cable_y + p.cable_w / 2)
+            if gap < min_web - 1e-6:
+                raise ValueError(f"cable-end nut slot is only {gap:.2f} mm from the cable slot")
+        log.debug("Lid screws M3 x %g: tip z=%.2f, nut slot z %.2f..%.2f, %.2f past the nut, %.2f mm webs",
+                  p.lid_screw_l, tip, z_bot, z_top, z_bot - tip, x_web)
     else:
         # Cantilever strain at full deflection: eps = 1.5 * t * delta / L^2
         strain = 1.5 * p.hook_t * p.barb_h / p.hook_len ** 2
@@ -385,11 +459,11 @@ def validate(p: Params) -> None:
         raise ValueError("mockup crosshair X arm would be hidden inside the lens window")
     if outer_d / 2 + abs(p.lens_y) > p.out_w / 2 - min_web:
         raise ValueError(f"lens window ({outer_d:.2f} mm) too wide for a {p.out_w:.1f} mm lid")
-    for x in p.rib_xs:
-        if abs(x) + p.rib_l / 2 > p.cav_l / 2:
-            raise ValueError(f"hold-down rib at x={x} is outside the board pocket")
-        if abs(x - p.lens_x) < p.rib_l / 2 + outer_d / 2:
-            log.warning("Rib at x=%.1f sits close to the lens; check it is out of frame", x)
+    if not p.ledge_xs:
+        raise ValueError("no room for the lid's hold-down ledges beside the lens block")
+    if p.cav_w / 2 - p.ledge_gap - p.ledge_w - p.ledge_gusset < p.lens_block / 2 and \
+            any(x0 < p.lens_x + p.lens_block / 2 and x1 > p.lens_x - p.lens_block / 2 for x0, x1 in p.ledge_xs):
+        raise ValueError("hold-down ledge overlaps the lens block")
     log.debug("Diagonal FOV %.1f deg, window d=%.2f (inner) -> %.2f (outer)",
               2 * math.degrees(math.atan(p.tan_half_dfov)), p.window_d_at(p.front_gap), outer_d)
     log.debug("Parameter validation passed")
@@ -520,9 +594,16 @@ def build_base(p: Params) -> cq.Workplane:
         log.debug("Side slot x=%.1f on %s wall", p.cable_x, "+Y" if p.cable_side > 0 else "-Y")
 
     if p.closure == "screw":
-        base = (base.faces(">Z").workplane(centerOption="ProjectedOrigin")
-                .pushPoints(p.screw_pts).hole(p.screw_pilot_d, p.screw_depth))
-        log.debug("Screw pilots at %s", p.screw_pts)
+        z_hole = p.lid_screw_tip_z - p.min_thread_past_nut
+        z_bot, z_top = p.nut_z
+        for x, y in p.screw_pts:
+            base = base.cut(cq.Workplane().add(cq.Solid.makeCylinder(
+                p.screw_clear_d / 2, p.base_h - z_hole + 1, pnt=cq.Vector(x, y, z_hole), dir=cq.Vector(0, 0, 1))))
+            # Nut slot from the long face, past the screw axis by half the nut's flats
+            y_in = y - p.nut_side * (p.nut_af / 2 + p.nut_clear)
+            base = base.cut(_box(x - p.nut_slot_w / 2, x + p.nut_slot_w / 2, y_in, p.nut_side * (p.out_w / 2 + 1),
+                                 z_bot, z_top))
+        log.debug("Lid screw holes at %s, nut slots from the %s face", p.screw_pts, "+Y" if p.nut_side > 0 else "-Y")
     else:
         for h in p.hooks():
             half = p.hook_w / 2 + p.hook_clear
@@ -569,9 +650,15 @@ def build_lid(p: Params) -> cq.Workplane:
         lid = lid.cut(build_slip_recess(p))
 
     if p.closure == "screw":
-        # Countersunk so flat-head screws sit flush with the lid top
-        lid = (lid.faces(">Z").workplane(centerOption="ProjectedOrigin")
-               .pushPoints(p.screw_pts).cskHole(p.screw_clear_d, p.screw_head_d, 90))
+        # Countersunk so flat-head screws sit flush with the lid top. Explicit solids: a face
+        # workplane put cskHole 2.85 mm off in X (base pilots too), breaking the +X hole out of the end face
+        z_top = z0 + p.lid_t
+        for x, y in p.screw_pts:
+            csk = cq.Solid.makeCone(p.screw_head_d / 2 + 0.01, 0, p.screw_head_d / 2 + 0.01,
+                                    pnt=cq.Vector(x, y, z_top + 0.01), dir=cq.Vector(0, 0, -1))
+            hole = cq.Solid.makeCylinder(p.screw_clear_d / 2, p.lid_t + 2, pnt=cq.Vector(x, y, z0 - 1),
+                                         dir=cq.Vector(0, 0, 1))
+            lid = lid.cut(cq.Workplane().add(csk)).cut(cq.Workplane().add(hole))
     else:
         for h in p.hooks():
             lid = lid.union(_hook(p, h))
@@ -580,15 +667,29 @@ def build_lid(p: Params) -> cq.Workplane:
     if p.use_cap:
         lid = lid.union(build_lid_tongue(p))
 
-    rib_h = z0 - p.z_pcb_top - p.rib_preload
-    key_gap = 0.15
-    for x in p.rib_xs:
-        for side in (1, -1):
-            lid = lid.union(_box(x - p.rib_l / 2, x + p.rib_l / 2,
-                                 side * (p.cav_w / 2 - key_gap), side * (p.cav_w / 2 - key_gap - p.rib_w),
-                                 z0 - rib_h, z0))
-    log.debug("Rib height %.2f mm, %d ribs", rib_h, 2 * len(p.rib_xs))
+    lid = lid.union(build_ledges(p))
     return lid
+
+
+def build_ledges(p: Params) -> cq.Workplane:
+    """
+    Hold-down ledges hanging from the lid along both long cavity walls, ledge_gap off the wall,
+    stopping ledge_preload above the PCB, with a 45 deg gusset at the root. Profile in (y, z),
+    extruded along X over each run in ledge_xs.
+    """
+    z0 = p.base_h
+    z_tip = p.z_pcb_top + p.ledge_preload
+    out = None
+    for side in (1, -1):
+        y_wall = side * (p.cav_w / 2 - p.ledge_gap)
+        y_tip = y_wall - side * p.ledge_w
+        y_root = y_tip - side * p.ledge_gusset
+        prof = [(y_wall, z0 + 0.01), (y_wall, z_tip), (y_tip, z_tip), (y_tip, z0 - p.ledge_gusset), (y_root, z0 + 0.01)]
+        for x0, x1 in p.ledge_xs:
+            run = cq.Workplane("YZ", origin=(x0, 0, 0)).polyline(prof).close().extrude(x1 - x0)
+            out = run if out is None else out.union(run)
+    log.debug("Ledges %.2f mm tall (gusset %.1f), runs %s", z0 - z_tip, p.ledge_gusset, p.ledge_xs)
+    return out
 
 
 def coupon_box(p: Params) -> cq.Workplane:
@@ -698,7 +799,8 @@ def build_ray_envelope(p: Params, length: float) -> cq.Workplane:
 def mock_module(p: Params) -> cq.Workplane:
     """Rough stand-in for the camera: PCB plus an assumed 8 mm square AF lens block."""
     pcb = _box(-p.pcb_l / 2, p.pcb_l / 2, -p.pcb_w / 2, p.pcb_w / 2, p.z_pcb_bottom, p.z_pcb_top)
-    lens = _box(p.lens_x - 4, p.lens_x + 4, p.lens_y - 4, p.lens_y + 4, p.z_pcb_top, p.z_lens_top)
+    hb = p.lens_block / 2
+    lens = _box(p.lens_x - hb, p.lens_x + hb, p.lens_y - hb, p.lens_y + hb, p.z_pcb_top, p.z_lens_top)
     return pcb.union(lens)
 
 
@@ -724,6 +826,17 @@ def self_check(p: Params, base: cq.Workplane, lid: cq.Workplane) -> None:
         log.debug("Nozzle outside end face: base half + cap = %.2f mm^3, full nozzle = %.2f mm^3", got, want)
         if abs(got - want) > 0.01 * want:
             raise RuntimeError(f"base half + cap ({got:.1f} mm^3) do not rebuild the nozzle ({want:.1f} mm^3)")
+    if p.closure == "screw":
+        # Each lid screw (M3 shank, tip to lid top) and its nut, seated mid-slot, must sit in free space
+        z_bot, _ = p.nut_z
+        for i, (x, y) in enumerate(p.screw_pts):
+            shank = cq.Workplane().add(cq.Solid.makeCylinder(
+                1.5, p.base_h + p.lid_t - (p.screw_head_d - p.screw_clear_d) / 2 - p.lid_screw_tip_z,
+                pnt=cq.Vector(x, y, p.lid_screw_tip_z), dir=cq.Vector(0, 0, 1)))
+            nut = (cq.Workplane("XY", origin=(x, y, z_bot + p.nut_clear))
+                   .polygon(6, p.nut_corner).extrude(p.nut_t))       # corners along X, as the slot expects
+            checks.update({f"screw {i} vs base": shank.intersect(base), f"screw {i} vs lid": shank.intersect(lid),
+                           f"nut {i} vs base": nut.intersect(base), f"nut {i} vs lid": nut.intersect(lid)})
     for name, solid in checks.items():
         vol = sum(s.Volume() for s in solid.solids().vals())
         log.debug("Interference %s: %.4f mm^3", name, vol)

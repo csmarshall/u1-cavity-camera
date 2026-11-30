@@ -250,16 +250,16 @@ def views(p: case.Params) -> Dict[str, Callable[[str], None]]:
             [Layer("base", coupon_base_print), Layer("lid", coupon_lid_print)],
             "Snap test coupon, as printed (both on the bed, no supports)", out),
     } if snap else {
-        # Through one lid screw: countersink in the lid, pilot in the end block
+        # Through one lid screw: countersink in the lid, clearance hole and nut slot in the end block
         "section_screw": lambda out: render_section(
-            asm, "y", p.screw_pts[0][1], "Lid screw: M2 countersink in the lid, 1.7 mm pilot in the end block", out),
+            asm, "y", p.screw_pts[0][1], f"Lid screw: M3 x {p.lid_screw_l:g} countersunk through the lid into a nut slotted into the end block", out),
     }
     return {
         # Hinge and landscape mount views were retired (dead end); the portrait-below
         # test kit is shown live in the viewer. Old renders: docs/renders/archive/.
         "base_iso": lambda out: render_iso([Layer("base", base)], "Base, as printed (upright)", out),
         "lid_iso": lambda out: render_iso([Layer("lid", lid)],
-                                          f"Lid, assembled orientation ({'hooks' if snap else 'ribs'} down)",
+                                          f"Lid, assembled orientation ({'hooks' if snap else 'ledges'} down)",
                                           out, elev=-25),
         "assembly_iso": lambda out: render_iso([Layer("base", base), Layer("lid", lid, 0.55)],
                                                "Assembly", out),

@@ -89,8 +89,19 @@ class KitParams:
     pad_w: float = 14.0              # wedge face around the key
     pilot_d: float = 2.5             # M3 self-tap pilot in the key
     pilot_depth: float = 8.0
-    key_screw_l: float = 10.0        # final mount: countersunk M3 through the case floor into the key (Charles has x6, x10)
-    key_screw_min_thread: float = 4.5   # 1.5 x d of thread in the key + wedge
+    # Final (cradle-free) mount: M3 x 12 button head down through the case floor and the key into an
+    # M3 nut trapped in the wedge (no thread-cutting in PC-GF; Charles has M3 x 12 button heads and
+    # M3 nuts). A countersunk M3 x 10 flush in the floor reaches only 0.6 mm past the key: no room
+    # for a nut. Nut sizes come from case.Params (the one home for the M3 hardware).
+    key_screw_l: float = 10.0        # ISO 7380 M3 button head, length under the head (x12 leaves the nut too deep)
+    key_pitch: float = 12.0          # final mount: key centre spacing, centred where the wedge is thickest
+    # Final mount: pad runs this much further past the outer keys than the kit pad, so the wedge
+    # is deep enough under the outer key for its nut (the hull thins toward the pad ends)
+    direct_pad_extra: float = 4.0
+    key_head_d: float = 5.7          # ISO 7380 M3 head diameter
+    key_head_k: float = 1.65         # ISO 7380 M3 head height
+    key_cbore_clear: float = 0.3     # counterbore radial clearance around the head
+    key_floor_web: float = 1.2       # floor between the key pocket ceiling and the head's bearing face
     screw_clear_d: float = 3.4
     screw_csk_d: float = 6.5         # M3 countersunk head, flush with the cradle floor top
     # Universal cradle
@@ -463,9 +474,9 @@ class Kit:
             x_top = x_mid = None
             xk, hp = self.slide["xt0"], kp.slide_pad_l / 2
         else:
-            x_top, x_mid = self.pad_pair(angle)
+            x_top, x_mid = self.direct_key_xs(angle) if self.half_w is not None else self.pad_pair(angle)
             xk = (x_top + x_mid) / 2
-            hp = (x_mid - x_top) / 2 + kp.pad_w / 2
+            hp = (x_mid - x_top) / 2 + kp.pad_w / 2 + (kp.direct_pad_extra if self.half_w is not None else 0.0)
 
         def pad(x, y):
             v = self.posed(cq.Workplane().add(cq.Vertex.makeVertex(x, y, g.floor_bot)), angle).val()
@@ -495,7 +506,11 @@ class Kit:
         if self.slide is not None:
             wedge = self._slide_wedge_features(hull, angle)
             return self._label_wedge(wedge, angle, w)
-        # Key on face B, pilot hole into it
+        if self.half_w is not None:
+            wedge = self._keyed_nut_wedge(hull, angle, (x_top, x_mid))
+            wedge = wedge.cut(self.slot())
+            return self._label_wedge(wedge, angle, w)
+        # Key on face B, pilot hole into it (the cradle kit)
         kw = kp.key_w / 2
         key_local, pilots_local = None, []
         for xp in (x_top, x_mid):
@@ -518,6 +533,52 @@ class Kit:
         # Dovetail slot through the wedge along X
         wedge = wedge.cut(self.slot())
         return self._label_wedge(wedge, angle, w)
+
+    def key_nut_parts(self, xs: Tuple[float, ...], angle: float) -> Dict[str, List[cq.Workplane]]:
+        """
+        Mount-frame (pre-pose) solids for the final key joint at each key x: the clearance hole
+        through key and wedge to just past the tip, the nut slot (from the wedge's world +X face,
+        corners along case X), and a mock nut seated in it. Kept separate so checks can test them.
+        """
+        cp, g, lay = self.cp, self.g, self.key_screw_layout()
+        fb, w, side = g.floor_bot, self.wedge_hw, self.wedge_plus_x_side(angle)
+        holes, slots, nuts = [], [], []
+        for xk in xs:
+            z_hole = fb + lay["tip"] - cp.min_thread_past_nut
+            holes.append(cq.Workplane().add(cq.Solid.makeCylinder(
+                cp.screw_clear_d / 2, fb + self.kp.key_h + 1 - z_hole, pnt=cq.Vector(xk, 0, z_hole), dir=cq.Vector(0, 0, 1))))
+            y_in = -side * (cp.nut_af / 2 + cp.nut_clear)
+            slots.append(_box(xk - cp.nut_slot_w / 2, xk + cp.nut_slot_w / 2, y_in, side * (w + 1),
+                              fb + lay["nut0"], fb + lay["nut1"]))
+            nuts.append(cq.Workplane("XY", origin=(xk, 0, fb + lay["nut0"] + cp.nut_clear))
+                        .polygon(6, cp.nut_corner).extrude(cp.nut_t))
+        return dict(holes=holes, slots=slots, nuts=nuts)
+
+    def _keyed_nut_wedge(self, hull: cq.Workplane, angle: float, xs: Tuple[float, ...]) -> cq.Workplane:
+        """Final mount wedge: keys on the pad, a clearance hole through each into the body and a nut slot."""
+        kp, g = self.kp, self.g
+        kw = kp.key_w / 2
+        parts = self.key_nut_parts(xs, angle)
+        # The nut and the hole below the pad must sit wholly in wedge material, or the slot breaks
+        # out somewhere other than its own mouth and the nut has nothing to bear on
+        below_pad = _box(-500, 500, -500, 500, -500, g.floor_bot)
+        for xk, nut, hole in zip(xs, parts["nuts"], parts["holes"]):
+            for name, solid in (("nut", nut), ("screw hole", hole.intersect(below_pad))):
+                posed = self.posed(solid, angle)
+                inside = _ivol(posed, hull)
+                if inside < _vol(posed) - 1e-3:
+                    raise RuntimeError(f"{angle:.0f} deg wedge: the key {name} at x={xk:.1f} is not inside the wedge "
+                                       f"({_vol(posed) - inside:.2f} mm^3 outside)")
+        body = hull
+        for cut in parts["holes"] + parts["slots"]:
+            body = body.cut(self.posed(cut, angle))
+        key = None
+        for xk in xs:
+            kb = _box(xk - kw, xk + kw, -kw, kw, g.floor_bot - 0.01, g.floor_bot + kp.key_h)
+            key = kb if key is None else key.union(kb)
+        for hole in parts["holes"]:
+            key = key.cut(hole)
+        return _clean(body.union(self.posed(key, angle)))
 
     def detent_layout(self) -> Dict[str, float]:
         """Tongue height, bump height and finger deflection, all derived from the groove and notch sizes."""
@@ -610,6 +671,34 @@ class Kit:
         key pockets and the flush M3 heads the cradle floor used to.
         """
         return replace(self.variants[vname], floor=self.variants[vname].floor + self.mp.fit + self.mp.floor_t)
+
+    def direct_key_xs(self, angle: float) -> Tuple[float, float]:
+        """
+        Final mount key positions (mount-frame x): key_pitch apart, centred at rail height, where
+        the wedge runs deepest under the pad; the cradle kit's pockets sit at the pad ends, where it
+        thins to nothing and a trapped nut would break out.
+        """
+        xc = self.rail_height_x(angle)
+        return (xc - self.kp.key_pitch / 2, xc + self.kp.key_pitch / 2)
+
+    def key_screw_layout(self) -> Dict[str, float]:
+        """
+        Final mount key screws, z in the case frame (outer floor = 0, up into the case): the head's
+        bearing face, the screw tip, and the nut slot (in the wedge, below the pad face at z = 0),
+        placed so the tip runs min_thread_past_nut past the nut.
+        """
+        kp, cp = self.kp, self.cp
+        bearing = kp.key_h + 0.2 + kp.key_floor_web          # 0.2: the key pocket's head room (build_direct_base)
+        tip = bearing - kp.key_screw_l
+        nut0 = tip + cp.min_thread_past_nut
+        nut1 = nut0 + cp.nut_t + 2 * cp.nut_clear
+        return dict(bearing=bearing, tip=tip, nut0=nut0, nut1=nut1)
+
+    def wedge_plus_x_side(self, angle: float) -> int:
+        """Case-local Y direction (+1/-1) that faces world +X at this pose: the wedge's top face as printed."""
+        g = self.g
+        probe = lambda y: self.posed(cq.Workplane().add(cq.Vertex.makeVertex(0, y, g.floor_bot)), angle).val().X
+        return 1 if probe(1.0) > probe(0.0) else -1
 
     def to_mount_frame(self, part: cq.Workplane, rot: int = 0) -> cq.Workplane:
         """Case part (outer floor at Z=0) -> mount frame (outer floor at g.floor_bot), turned `rot` deg about the lens axis."""
@@ -707,11 +796,12 @@ class Kit:
                 ticks = ticks.union(txt)
         return track, ticks, expected
 
-    def build_direct_base(self, vname: str) -> cq.Workplane:
+    def build_direct_base(self, vname: str, keys: Tuple[float, ...] = None, rot: int = 0) -> cq.Workplane:
         """
         Thick-floor base for the cradle-free mount. With a slide set up (the test build): the
         dovetail, detent notches and engraved scale (issue #10). Without (the final): a key pocket
-        and a flush countersunk M3 at every key_xs (symmetric: either way up).
+        and a counterbored M3 button head at each of `keys` (mount-frame x, the case turned `rot`), or
+        at every key_xs when `keys` is None (symmetric: either way up; the viewer's display bases).
         """
         kp, p = self.kp, self.direct_params(vname)
         base = case.build_base(p)
@@ -721,13 +811,15 @@ class Kit:
             base = base.cut(self.from_mount_frame(track, rot)).cut(self.from_mount_frame(scale, rot))
             return _clean(base)
         kw = kp.key_w / 2 + kp.key_clear
-        for xk in self.key_xs:
+        case_xs = self.key_xs if keys is None else [x if rot == 0 else -x for x in keys]
+        for xk in case_xs:
             base = base.cut(_box(xk - kw, xk + kw, -kw, kw, -0.01, kp.key_h + 0.2))
-            csk = cq.Solid.makeCone(kp.screw_csk_d / 2, 0, kp.screw_csk_d / 2,
-                                    pnt=cq.Vector(xk, 0, p.floor + 0.01), dir=cq.Vector(0, 0, -1))
-            hole = cq.Solid.makeCylinder(kp.screw_clear_d / 2, p.floor + 1,
+            bearing = self.key_screw_layout()["bearing"]
+            cbore = cq.Solid.makeCylinder(kp.key_head_d / 2 + kp.key_cbore_clear, p.floor + 1 - bearing,
+                                          pnt=cq.Vector(xk, 0, bearing), dir=cq.Vector(0, 0, 1))
+            hole = cq.Solid.makeCylinder(p.screw_clear_d / 2, p.floor + 1,
                                          pnt=cq.Vector(xk, 0, -0.5), dir=cq.Vector(0, 0, 1))
-            base = base.cut(cq.Workplane().add(csk)).cut(cq.Workplane().add(hole))
+            base = base.cut(cq.Workplane().add(cbore)).cut(cq.Workplane().add(hole))
         return base
 
     # ---------- print orientation ----------
@@ -914,7 +1006,7 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     log.info("Direct pose: %.1f deg, dy %.1f, dz %.1f, camera shift %.1f mm, %s case turned %d deg, floor %.1f mm",
              angle, dy, dz, shift, vname, rot, p.floor)
     case.validate(p)
-    base, lid = kit.build_direct_base(vname), case.build_lid(p)
+    base, lid = kit.build_direct_base(vname, kit.direct_key_xs(angle), rot), case.build_lid(p)
     case.self_check(p, base, lid)                        # base/lid/board fit and the lens window, pockets included
     cap = case.build_cable_cap(p) if p.use_cap else None
     wedge = kit.build_wedge(angle)
@@ -926,23 +1018,36 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
         held.append(("cable cap", kit.to_mount_frame(cap, rot)))
     check_pose(kit, angle, wedge, plate, held,
                envelopes=[("case envelope", kit.to_mount_frame(case.build_size_mockup(p), rot))])
-    # Key screw: head flush in the floor, so its tip is key_screw_l below the floor top. It must
-    # thread far enough into the key + wedge, and not bottom out in the pilot
-    tip = p.floor - kp.key_screw_l
-    thread = kp.key_h - tip
-    spare = tip - (kp.key_h - kp.pilot_depth)
-    if thread < kp.key_screw_min_thread:
-        raise RuntimeError(f"M3 x {kp.key_screw_l:g} threads only {thread:.1f} mm into the key (want "
-                           f"{kp.key_screw_min_thread:g}): use a longer screw")
-    if spare < 0.5:
-        raise RuntimeError(f"M3 x {kp.key_screw_l:g} bottoms out in the {kp.pilot_depth:g} mm pilot: use a shorter screw")
-    log.debug("Key screws M3 x %g: %.1f mm of thread, %.1f mm short of the pilot bottom", kp.key_screw_l, thread, spare)
+    # Key screws: the button head sits in its counterbore below the floor top (so the board clears
+    # it), the nut sits whole in the wedge (checked as the wedge is built), and the screw, nut and
+    # head are in free space in the assembled joint
+    lay = kit.key_screw_layout()
+    if lay["bearing"] + kp.key_head_k > p.floor:
+        raise RuntimeError(f"M3 button head stands {lay['bearing'] + kp.key_head_k - p.floor:.2f} mm proud of the floor")
+    xs = kit.direct_key_xs(angle)
+    parts = kit.key_nut_parts(xs, angle)
+    base_m = kit.to_mount_frame(base, rot)
+    for xk, nut in zip(xs, parts["nuts"]):
+        fb = kit.g.floor_bot
+        screw = cq.Workplane().add(cq.Solid.makeCylinder(1.5, lay["bearing"] - lay["tip"], pnt=cq.Vector(xk, 0, fb + lay["tip"]),
+                                                         dir=cq.Vector(0, 0, 1)))
+        head = cq.Workplane().add(cq.Solid.makeCylinder(kp.key_head_d / 2, kp.key_head_k, pnt=cq.Vector(xk, 0, fb + lay["bearing"]),
+                                                        dir=cq.Vector(0, 0, 1)))
+        base_w = kit.posed(base_m, angle)
+        for name, solid, against in (("screw", screw, [base_w, wedge]), ("head", head, [base_w]), ("nut", nut, [wedge])):
+            solid_w = kit.posed(solid, angle)
+            for other in against:
+                v = _ivol(solid_w, other)
+                if v > 1e-3:
+                    raise RuntimeError(f"key {name} at x={xk:.1f} interferes with the mount ({v:.3f} mm^3)")
+    log.debug("Key screws M3 x %g button head: bearing z=%.2f, tip z=%.2f, nut slot z %.2f..%.2f (case frame)",
+              kp.key_screw_l, lay["bearing"], lay["tip"], lay["nut0"], lay["nut1"])
     # check_pose's wedge-vs-base test is also the key-seat test: the keys stand key_h proud of the
     # pad, so anywhere but inside a pocket they would cut into the floor
     # Printability: the base prints floor down as always; its pocket ceilings are 10 mm bridges
     # on top of whatever the standard base already overhangs
     pocket = kp.key_w + 2 * kp.key_clear
-    allowed_base = fm.overhang_area(case.build_base(kit.variants[vname])) + len(kit.key_xs) * pocket ** 2 + 1.0
+    allowed_base = fm.overhang_area(case.build_base(kit.variants[vname])) + len(xs) * pocket ** 2 + 1.0
     printables = {"plate": (Kit.print_back_down(plate, 0.0), kp.max_overhang_area),
                   "wedge": (kit.print_wedge(wedge), kp.max_overhang_area + 2 * kp.key_w * kp.key_h),
                   "base": (base, allowed_base)}

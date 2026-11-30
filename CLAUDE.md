@@ -28,10 +28,10 @@ The predecessor was the ELP-USB8MP05AF-V62 (8 MP IMX179, 62.3 × 9 × 6 mm), dro
 `cad/elp_16mp_case.py`, everything in `Params`:
 
 - **Base tray**: the PCB drops in lens-up onto two 0.8 mm side rails, with 0.3 mm/side fit and a 2.5 mm back gap for solder and wires. The walls rise to the lens top plus 0.4 mm.
-- **Lid**: a flat 1.6 mm plate. A **conical lens window** is sized from the diagonal FOV (109.4°, derived from HFOV 97° at 4:3), so the lid never vignettes; it goes 5.33 → 9.85 mm. Four hold-down ribs press on the PCB long edges.
+- **Lid**: a flat 1.6 mm plate. A **conical lens window** is sized from the diagonal FOV (109.4°, derived from HFOV 97° at 4:3), so the lid never vignettes; it goes 5.33 → 9.85 mm. Two continuous hold-down ledges (1 mm, with a root gusset, broken around the lens block) press on the PCB long edges. They replaced four 0.7 mm ribs that snapped off in PC-GF.
 - **Closure** (`closure`):
   - `"snap"` (default): a cantilever hook hangs from each lid end into a pocket in the base end block, and its barb clicks into a window in the outer end face. The arm is 0.9 × 4 × 7 mm, the barb 0.7 deep with 0.5 mm engagement, and flex strain about 1.93% against a 2% limit. To release, push the barb in through the window.
-  - `"screw"`: 2× M2 countersunk flat-head screws. Charles has the maierke M1.4–M4 flat-head machine screw kit, so use M2×6 or ×8 into 1.7 mm pilots.
+  - `"screw"` (default): 2× M3 × 10 countersunk through the lid into M3 nuts slid into slots in the end blocks (`ear_l` 8.4 holds the slot with 0.8 mm webs). No thread-cutting in PC-GF (Charles, 2026-11-30). Cut holes as explicit solids: a `faces(">Z").workplane()` origin put the old holes 2.85 mm off.
 - **Cable exit** (`cable_exit`):
   - `"end"` (default): a 4 mm cable bay past the board end, with stop nubs so the board can't slide into the bay. The cable runs through a round-bottom bore with an open-top slot at y = −2.4, axis z = 3.0, then out through a **ridged heat-shrink nozzle**. The nozzle is part of the base only: a C-channel whose bottom sits on the bed, so there are no supports, 3 hose-barb ridges with sheer faces toward the case, and 10.5 mm long. Use 9 mm 3:1 adhesive-lined shrink, slid on from the JST end.
   - `"side"`: the legacy long-wall U-slot.
