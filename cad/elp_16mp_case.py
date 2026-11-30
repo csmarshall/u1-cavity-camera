@@ -159,7 +159,9 @@ class Params:
     ledge_w: float = 1.0         # ledge width at its tip (covers the PCB's outer edge band)
     ledge_gusset: float = 1.0    # 45 deg fillet-like gusset at the root, under the lid
     ledge_gap: float = 0.15      # clearance to the cavity wall (also locates the lid across Y)
-    ledge_lens_clear: float = 0.5   # gap between the ledge ends and the lens block
+    # Clear space round the lens block (Charles, 2026-11-30): the ledges stop this far from it, and
+    # the lid is cut straight through at that radius (lens_clear_r) under the conical window
+    ledge_lens_clear: float = 0.9
     ledge_end_clear: float = 0.5    # gap between the ledge ends and the cavity ends
     ledge_preload: float = 0.1   # ledges stop this far short of the PCB (print tolerance)
 
@@ -308,6 +310,11 @@ class Params:
     def lid_screw_tip_z(self):
         """Z of the lid screws' tip (countersunk head flush with the lid top)."""
         return self.base_h + self.lid_t - self.lid_screw_l
+
+    @property
+    def lens_clear_r(self):
+        """Radius of the straight-through clearance round the lens block, in the lid under the window."""
+        return self.lens_block / 2 + self.ledge_lens_clear
 
     @property
     def ring_head_r(self):
@@ -482,6 +489,9 @@ def validate(p: Params) -> None:
     if p.mock_mark_lx <= outer_d + 4.0:
         raise ValueError("mockup crosshair X arm would be hidden inside the lens window")
     if p.lens_ring:
+        seat_in = max(outer_d / 2, p.lens_clear_r)
+        if p.lens_ring_d / 2 - seat_in < 1.0:
+            raise ValueError(f"protector seat round the window is only {p.lens_ring_d / 2 - seat_in:.2f} mm wide")
         if p.lid_t - p.ring_groove_depth < p.ring_floor - 1e-6:
             raise ValueError(f"lid_t {p.lid_t} leaves under {p.ring_floor} mm over the {p.ring_groove_depth:.2f} mm protector groove")
         # Every accepted ray leaves the lid inside the protector's clear glass
@@ -676,6 +686,9 @@ def build_lid(p: Params) -> cq.Workplane:
     cone = cq.Solid.makeCone(d_in / 2 - slope * eps, d_out / 2 + slope * eps, p.lid_t + 2 * eps,
                              pnt=cq.Vector(p.lens_x, p.lens_y, z0 - eps), dir=cq.Vector(0, 0, 1))
     lid = lid.cut(cq.Workplane().add(cone))
+    # Straight-through clearance round the lens block, under the cone's wider top
+    lid = lid.cut(cq.Workplane().add(cq.Solid.makeCylinder(p.lens_clear_r, p.lid_t + 2,
+                                                           pnt=cq.Vector(p.lens_x, p.lens_y, z0 - 1))))
     if p.lens_slip:
         lid = lid.cut(build_slip_recess(p))
 

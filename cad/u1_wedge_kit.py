@@ -63,10 +63,11 @@ class KitParams:
     # tuck back into the gap; costs depth). The viewer compares several.
     drop: float = 0.0
     # Charles's pick in the Pose explorer (2026-11-24): angle_deg, dy_mm, dz_mm (+ up), camera_shift_mm,
-    # and the case variant:turn (side-Y:0 = cable out the bottom end, +X side; Charles 2026-11-30, was side+Y:180).
+    # and the case variant:turn (end:0 = cable out of the bottom end face, 2.4 mm to the +X side, heading
+    # Y- toward the wall; Charles 2026-11-30, was side-Y:0 then side+Y:180).
     # Shift 35 is the slide-test reading (Charles, 2026-11-30). --pose defaults to it and the viewer's explorer opens on it.
     chosen_pose: Tuple[float, float, float, float] = (45.0, 17.5, 0.0, 35.0)
-    chosen_case: str = "side-Y:0"
+    chosen_case: str = "end:0"
     viewer_drops: Tuple[float, ...] = (0.0,)   # raising/lowering was compared and dropped (Charles: keep position)
     # Dovetail rail on the plate (profile in YZ, running along X)
     rail_base_w: float = 8.0         # width at the plate face (Z)
@@ -1187,8 +1188,8 @@ def main() -> None:
                          "scale, to find the right elevation by hand. Same four numbers as --pose (the shift is "
                          "the nominal); bare --slide-test uses KitParams.chosen_pose.")
     ap.add_argument("--case", default=KitParams.chosen_case,
-                    help="case variant and turn for --pose, VARIANT:0|180 (default side-Y:0 = cable out the "
-                         "bottom end on the +X side, Charles's Y- X+ corner)")
+                    help="case variant and turn for --pose, VARIANT:0|180 (default end:0 = cable out the bottom "
+                         "end face on the +X side, heading Y-)")
     ap.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"),
                     choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     args = ap.parse_args()
