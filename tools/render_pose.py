@@ -39,7 +39,8 @@ if args.final:
     kit.slide = None
     body, wedge = uk.build_case_wedge(kit, vname, rot, a)
     L = [rp.Layer("base", kit.posed(kit.to_mount_frame(body, rot), a).val()), rp.Layer("plate", plate.val()),
-         rp.Layer("lid", kit.posed(kit.to_mount_frame(lid, rot), a).val())]
+         rp.Layer("lid", kit.posed(kit.to_mount_frame(lid, rot), a).val()),
+         rp.Layer("cover", kit.posed(kit.to_mount_frame(case.mock_protector(cp), rot), a).val(), 0.45)]
     n_parts = len(L)
     tag = f"final_{a:g}_dy{dy:g}_dz{dz:g}_shift{s:g}"
     rp.render_section(L + keepouts(), "x", 0.0, f"Final mount {a:g} deg, dy {dy:g}, shift {s:g} mm, case {vname}:{rot}: "

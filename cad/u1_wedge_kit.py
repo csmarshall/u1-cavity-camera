@@ -981,6 +981,7 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     # case (as an envelope: it is fused to the wedge) and the lid against the keep-outs
     check_pose(kit, angle, wedge, plate, [("lid", kit.to_mount_frame(lid, rot))],
                envelopes=[("case base", kit.to_mount_frame(kit.build_direct_base(vname), rot)),
+                          ("lens protector", kit.to_mount_frame(case.mock_protector(p), rot)),
                           ("case envelope", kit.to_mount_frame(case.build_size_mockup(p), rot))])
     # Printability: open side down (case.print_base). On top of what the standard base overhangs
     # that way (its floor bridging the cavity), the wedge standing on the case back may add up to
@@ -1002,13 +1003,16 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     vtag = vname.replace("+", "p").replace("-", "m")
     files = {f"pose_casewedge_{vtag}_{tag}.stl": case.print_base(p, body),
              f"pose_lid_{vtag}.stl": case.print_lid(p, lid)}
+    # The viewer's "Case only" view shows the final too (assembled, case frame)
+    view_files = {"view_base.stl": body, "view_lid.stl": lid, "view_module.stl": case.mock_module(p),
+                  "view_protector.stl": case.mock_protector(p)}
     # Every file lands in print orientation, on the bed (the lid was once exported as assembled)
     for name, shape in files.items():
         zmin = _exact_zmin(shape)
         if abs(zmin) > 1e-3:
             raise RuntimeError(f"{name} is not on the bed (zmin {zmin:.3f})")
     paths = []
-    for name, shape in files.items():
+    for name, shape in {**files, **view_files}.items():
         path = os.path.join(out, name)
         cq.exporters.export(shape, path, tolerance=0.02, angularTolerance=0.1)
         log.info("Wrote %s", path)

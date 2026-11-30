@@ -84,6 +84,10 @@ class Params:
     ring_head_wall: float = 1.0  # lid material outside the groove
     ring_floor: float = 0.6      # lid left above the groove
     ring_clear_d: float = 13.0   # ASSUMED clear glass of a protector (inside its printed border): measure one
+    # Stand-in protector for the viewer, renders and checks (never printed): ASSUMED typical sizes
+    protector_glass_t: float = 0.35  # glass disc on the ring top
+    protector_skirt_t: float = 0.6   # aluminium skirt wall round the ring
+    protector_skirt_l: float = 1.2   # skirt length down the ring, below the glass
 
     # --- Fit ---
     fit: float = 0.3             # clearance per side around the PCB
@@ -828,6 +832,23 @@ def build_ray_envelope(p: Params, length: float) -> cq.Workplane:
             .loft())
 
 
+def mock_protector(p: Params) -> cq.Workplane:
+    """
+    Stand-in iPhone lens protector on the lid's ring replica (assembled, case frame): a glass disc
+    the ring's diameter sitting on the ring top, and an aluminium skirt round the ring reaching into
+    the groove. Typical sizes, ASSUMED; it shows the part and proves the groove takes one.
+    """
+    z_top = p.base_h + p.lid_t
+    r = p.lens_ring_d / 2
+    glass = cq.Solid.makeCylinder(r + p.protector_skirt_t, p.protector_glass_t,
+                                  pnt=cq.Vector(p.lens_x, p.lens_y, z_top))
+    skirt = (cq.Workplane().add(cq.Solid.makeCylinder(r + p.protector_skirt_t, p.protector_skirt_l + 0.01,
+                                                      pnt=cq.Vector(p.lens_x, p.lens_y, z_top - p.protector_skirt_l)))
+             .cut(cq.Workplane().add(cq.Solid.makeCylinder(r + 0.05, p.protector_skirt_l + 1,
+                                                           pnt=cq.Vector(p.lens_x, p.lens_y, z_top - p.protector_skirt_l - 0.5)))))
+    return skirt.union(cq.Workplane().add(glass))
+
+
 def mock_module(p: Params) -> cq.Workplane:
     """Rough stand-in for the camera: PCB plus an assumed 8 mm square AF lens block."""
     pcb = _box(-p.pcb_l / 2, p.pcb_l / 2, -p.pcb_w / 2, p.pcb_w / 2, p.z_pcb_bottom, p.z_pcb_top)
@@ -865,6 +886,9 @@ def self_check(p: Params, base: cq.Workplane, lid: cq.Workplane) -> None:
                    .polygon(6, p.nut_corner).extrude(p.nut_t))       # flats across X, as the pocket
             checks.update({f"screw {i} vs base": shank.intersect(base), f"screw {i} vs lid": shank.intersect(lid),
                            f"nut {i} vs base": nut.intersect(base), f"nut {i} vs lid": nut.intersect(lid)})
+    if p.lens_ring:
+        # A typical protector seats on the ring with its skirt in the groove, touching nothing else
+        checks["protector vs lid"] = mock_protector(p).intersect(lid)
     for name, solid in checks.items():
         vol = sum(s.Volume() for s in solid.solids().vals())
         log.debug("Interference %s: %.4f mm^3", name, vol)
@@ -960,11 +984,15 @@ def main() -> None:
     }
     exports["elp_16mp_size_mockup.stl"] = build_size_mockup(p)
     exports["view_base.stl"] = base
+    if p.lens_ring:
+        exports["view_protector.stl"] = mock_protector(p)
     # Iteration STEP: named, coloured bodies in assembled position, case coordinates
     iteration = (cq.Assembly(name="elp_16mp_iteration")
                  .add(base, name="case_base", color=cq.Color(0.31, 0.49, 0.67))
                  .add(lid, name="case_lid", color=cq.Color(0.85, 0.55, 0.23))
                  .add(mock_module(p), name="ref_camera_mock", color=cq.Color(0.24, 0.60, 0.37))
+                 .add(mock_protector(p) if p.lens_ring else cq.Workplane(), name="ref_lens_protector",
+                      color=cq.Color(0.62, 0.84, 1.0, 0.45))
                  .add(build_size_mockup(p).translate((0, -40, 0)), name="ref_size_mockup_offset_-40y",
                       color=cq.Color(0.69, 0.37, 0.63))
                  .add(build_fov_pyramid(p, p.stream_aspect_w, p.stream_aspect_h), name="ref_fov_stream_16x9",

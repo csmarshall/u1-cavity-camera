@@ -44,7 +44,7 @@ FIG_W_IN, FIG_DPI = 12.0, 130
 ISO_ELEV, ISO_AZIM = 28.0, -60.0   # camera above, in front of the -Y face, +X end to the right
 ISO_PX_W, ISO_PX_H = 1600, 900
 PART_COLOURS = {"base": "#4f81bd", "lid": "#e0a040", "module": "#59a14f", "mount": "#b05fa0",
-                "cable": "#222222", "cradle": "#8a8a8a", "fov": "#e04b4b",
+                "cable": "#222222", "cover": "#9fd7ff", "cradle": "#8a8a8a", "fov": "#e04b4b",
                 "bolt + nut": "#c8b020"}
 
 
@@ -195,13 +195,18 @@ def render_section(layers: Sequence[Layer], axis: str, at: float, title: str, pa
     log.info("Rendered %s", path_png)
 
 
-def views(p: case.Params) -> Dict[str, Callable[[str], None]]:
-    """Named views; each takes the output PNG path and renders it."""
-    base, lid = case.build_base(p).val(), case.build_lid(p).val()
+def views(p: case.Params, base_part: cq.Workplane = None) -> Dict[str, Callable[[str], None]]:
+    """
+    Named views; each takes the output PNG path and renders it. `base_part` (case frame) replaces
+    the plain base: main() passes the final's case with the wedge built into its back.
+    """
+    base = (case.build_base(p) if base_part is None else base_part).val()
+    lid = case.build_lid(p).val()
     module = case.mock_module(p).val()
     hook_cable_end = p.hooks()[1]
     cable = case.mock_cable(p).val()
-    asm = [Layer("base", base), Layer("lid", lid), Layer("module", module)]
+    cover = [Layer("cover", case.mock_protector(p).val(), 0.45)] if p.lens_ring else []
+    asm = [Layer("base", base), Layer("lid", lid), Layer("module", module)] + cover
     cable_layers = asm + [Layer("cable", cable)]
     c_base, c_lid = case.build_coupon(p, case.build_base(p), case.build_lid(p))
     coupon_base_print = c_base.val()
@@ -248,24 +253,25 @@ def views(p: case.Params) -> Dict[str, Callable[[str], None]]:
             [Layer("base", coupon_base_print), Layer("lid", coupon_lid_print)],
             "Snap test coupon, as printed (both on the bed, no supports)", out),
     } if snap else {
-        # Through one lid screw: countersink in the lid, clearance hole and nut slot in the end block
+        # Through one lid through-bolt: clearance hole in lid and end block, nut pocket in the back
         "section_screw": lambda out: render_section(
-            asm, "y", p.screw_pts[0][1], f"Lid screw: M3 x {p.lid_screw_l:g} countersunk through the lid into a nut slotted into the end block", out),
+            asm, "y", p.screw_pts[0][1], f"Lid through-bolts: M3 x {p.lid_screw_l:g} button head on the lid, nut in a hex pocket in the case back", out),
     }
     return {
         # Hinge and landscape mount views were retired (dead end); the portrait-below
         # test kit is shown live in the viewer. Old renders: docs/renders/archive/.
-        "base_iso": lambda out: render_iso([Layer("base", base)], "Base, as printed (upright)", out),
+        "base_iso": lambda out: render_iso([Layer("base", case.print_base(p, cq.Workplane().add(base)).val())],
+                                           "Case (wedge built in), as printed: open side down", out),
         "lid_iso": lambda out: render_iso([Layer("lid", lid)],
                                           f"Lid, assembled orientation ({'hooks' if snap else 'ledges'} down)",
                                           out, elev=-25),
-        "assembly_iso": lambda out: render_iso([Layer("base", base), Layer("lid", lid, 0.55)],
-                                               "Assembly", out),
+        "assembly_iso": lambda out: render_iso([Layer("base", base), Layer("lid", lid, 0.55)] + cover,
+                                               "Assembly, with a stand-in lens protector (translucent)", out),
         # Cable axis: bore, open-top slot, nozzle ridges, bay, stop nubs
         "section_cable_axis": lambda out: render_section(
-            cable_layers, "y", p.cable_y, "Cable axis: bore and nozzle split at the lid seam (base half + lid half), cable", out),
+            cable_layers, *cable_axis_plane(p), "Cable axis: bore and nozzle split at the lid seam (base half + lid half), cable", out),
         "section_nozzle_end": lambda out: render_section(
-            cable_layers, "x", p.out_x1 + p.nozzle_collar_l / 2, "Nozzle collar: base half + lid half around the cable", out),
+            cable_layers, *nozzle_collar_plane(p), "Nozzle collar: base half + lid half around the cable", out),
         "cable_end_iso": lambda out: render_iso(
             [Layer("base", base), Layer("lid", lid, 0.5)],
             "Cable end: nozzle split at the lid seam, half on the base, half on the lid", out, elev=30, azim=-35),
@@ -276,11 +282,45 @@ def views(p: case.Params) -> Dict[str, Callable[[str], None]]:
         # Through the lens: rails, PCB seat, cone window
         "section_lens": lambda out: render_section(
             asm, "x", p.lens_x, "Lens: rails, PCB seat, FOV cone", out),
+        "section_lens_long": lambda out: render_section(
+            asm, "y", p.lens_y, f"Lens, along the case: lid cut straight through at r={p.lens_clear_r:.1f}, ledges stop there", out),
+        "lid_ring_top": lambda out: render_iso(
+            [Layer("lid", lid)] + cover, f"Lid top: D{p.lens_ring_d:.2f} ring replica (iPhone 17 Pro), {p.ring_skirt_w:g} mm skirt groove, "
+            f"head D{2 * p.ring_head_r:.1f}", out, elev=60, azim=-60),
     }
 
 
+def cable_axis_plane(p: case.Params):
+    """(axis, offset) of the section plane along the cable: end exit runs along X, side exits along Y."""
+    return ("x", p.exit_x) if p.cable_exit == "side_end" else ("y", p.cable_y)
+
+
+def nozzle_collar_plane(p: case.Params):
+    """(axis, offset) of the section plane across the nozzle collar, just outside the wall."""
+    if p.cable_exit == "side_end":
+        return "y", p.cable_side * (p.out_w / 2 + p.nozzle_collar_l / 2)
+    return "x", p.out_x1 + p.nozzle_collar_l / 2
+
+
+def final_case():
+    """The final mount's case params and its case-with-wedge (case frame), at KitParams.chosen_*."""
+    import u1_wedge_kit as uk
+    kp = uk.KitParams()
+    kit = uk.Kit(kp)
+    a, dy, dz, s = kp.chosen_pose
+    vname, rot = kp.chosen_case.rsplit(":", 1)
+    kit.slide = None
+    kit.set_drop(-dz)
+    kit.shift = s
+    kit.g.axis_Y = dy
+    p = kit.direct_params(vname)
+    kit.half_w = p.out_w / 2
+    body, _ = uk.build_case_wedge(kit, vname, int(rot), a)
+    return p, body
+
+
 def main() -> None:
-    """Build parts with default Params and write the preview PNGs."""
+    """Build the final mount's case (KitParams.chosen_*) and write the preview PNGs."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="docs/renders", help="output directory for PNGs")
     ap.add_argument("--only", nargs="*", help="render only these view names")
@@ -290,10 +330,10 @@ def main() -> None:
     logging.basicConfig(level=args.log_level,
                         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
                         datefmt="%Y-%m-%dT%H:%M:%S%z")
-    p = case.Params()
+    p, body = final_case()
     case.validate(p)
     os.makedirs(args.out, exist_ok=True)
-    for name, render in views(p).items():
+    for name, render in views(p, body).items():
         if args.only and name not in args.only:
             continue
         render(os.path.join(args.out, f"{name}.png"))
