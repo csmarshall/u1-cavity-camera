@@ -284,6 +284,9 @@ def views(p: case.Params, base_part: cq.Workplane = None) -> Dict[str, Callable[
             asm, "x", p.lens_x, "Lens: rails, PCB seat, FOV cone", out),
         "section_lens_long": lambda out: render_section(
             asm, "y", p.lens_y, f"Lens, along the case: lid cut straight through at r={p.lens_clear_r:.1f}, ledges stop there", out),
+        "lid_label_underside": lambda out: render_iso(
+            [Layer("lid", lid)], "Lid underside: camera model engraved between the ledges (reads from inside)",
+            out, elev=-80, azim=-90),
         "lid_ring_top": lambda out: render_iso(
             [Layer("lid", lid)] + cover, f"Lid top: D{p.lens_ring_d:.2f} ring replica (iPhone 17 Pro), {p.ring_skirt_w:g} mm skirt groove, "
             f"head D{2 * p.ring_head_r:.1f}", out, elev=60, azim=-60),
