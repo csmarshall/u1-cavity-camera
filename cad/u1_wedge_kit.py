@@ -89,19 +89,10 @@ class KitParams:
     pad_w: float = 14.0              # wedge face around the key
     pilot_d: float = 2.5             # M3 self-tap pilot in the key
     pilot_depth: float = 8.0
-    # Final (cradle-free) mount: M3 x 12 button head down through the case floor and the key into an
-    # M3 nut trapped in the wedge (no thread-cutting in PC-GF; Charles has M3 x 12 button heads and
-    # M3 nuts). A countersunk M3 x 10 flush in the floor reaches only 0.6 mm past the key: no room
-    # for a nut. Nut sizes come from case.Params (the one home for the M3 hardware).
-    key_screw_l: float = 10.0        # ISO 7380 M3 button head, length under the head (x12 leaves the nut too deep)
-    key_pitch: float = 12.0          # final mount: key centre spacing, centred where the wedge is thickest
-    # Final mount: pad runs this much further past the outer keys than the kit pad, so the wedge
-    # is deep enough under the outer key for its nut (the hull thins toward the pad ends)
-    direct_pad_extra: float = 4.0
-    key_head_d: float = 5.7          # ISO 7380 M3 head diameter
-    key_head_k: float = 1.65         # ISO 7380 M3 head height
-    key_cbore_clear: float = 0.3     # counterbore radial clearance around the head
-    key_floor_web: float = 1.2       # floor between the key pocket ceiling and the head's bearing face
+    # Final (cradle-free) mount: the wedge is built into the case back (Charles, 2026-11-30: no
+    # keys, screws or nuts between them now the slide is gone). Its pad on the case back is
+    # direct_pad_l long, centred where the case back meets rail height.
+    direct_pad_l: float = 34.0
     screw_clear_d: float = 3.4
     screw_csk_d: float = 6.5         # M3 countersunk head, flush with the cradle floor top
     # Universal cradle
@@ -477,10 +468,14 @@ class Kit:
         if self.slide is not None:
             x_top = x_mid = None
             xk, hp = self.slide["xt0"], kp.slide_pad_l / 2
+        elif self.half_w is not None:
+            # Final mount: the wedge is built into the case back, centred at rail height
+            x_top = x_mid = None
+            xk, hp = self.rail_height_x(angle), kp.direct_pad_l / 2
         else:
-            x_top, x_mid = self.direct_key_xs(angle) if self.half_w is not None else self.pad_pair(angle)
+            x_top, x_mid = self.pad_pair(angle)
             xk = (x_top + x_mid) / 2
-            hp = (x_mid - x_top) / 2 + kp.pad_w / 2 + (kp.direct_pad_extra if self.half_w is not None else 0.0)
+            hp = (x_mid - x_top) / 2 + kp.pad_w / 2
 
         def pad(x, y):
             v = self.posed(cq.Workplane().add(cq.Vertex.makeVertex(x, y, g.floor_bot)), angle).val()
@@ -511,9 +506,8 @@ class Kit:
             wedge = self._slide_wedge_features(hull, angle)
             return self._label_wedge(wedge, angle, w)
         if self.half_w is not None:
-            wedge = self._keyed_nut_wedge(hull, angle, (x_top, x_mid))
-            wedge = wedge.cut(self.slot())
-            return self._label_wedge(wedge, angle, w)
+            # Built into the case back: the hull, the rail slot and the label, nothing else
+            return self._label_wedge(_clean(hull.cut(self.slot())), angle, w)
         # Key on face B, pilot hole into it (the cradle kit)
         kw = kp.key_w / 2
         key_local, pilots_local = None, []
@@ -537,52 +531,6 @@ class Kit:
         # Dovetail slot through the wedge along X
         wedge = wedge.cut(self.slot())
         return self._label_wedge(wedge, angle, w)
-
-    def key_nut_parts(self, xs: Tuple[float, ...], angle: float) -> Dict[str, List[cq.Workplane]]:
-        """
-        Mount-frame (pre-pose) solids for the final key joint at each key x: the clearance hole
-        through key and wedge to just past the tip, the nut slot (from the wedge's world +X face,
-        corners along case X), and a mock nut seated in it. Kept separate so checks can test them.
-        """
-        cp, g, lay = self.cp, self.g, self.key_screw_layout()
-        fb, w, side = g.floor_bot, self.wedge_hw, self.wedge_plus_x_side(angle)
-        holes, slots, nuts = [], [], []
-        for xk in xs:
-            z_hole = fb + lay["tip"] - cp.min_thread_past_nut
-            holes.append(cq.Workplane().add(cq.Solid.makeCylinder(
-                cp.screw_clear_d / 2, fb + self.kp.key_h + 1 - z_hole, pnt=cq.Vector(xk, 0, z_hole), dir=cq.Vector(0, 0, 1))))
-            y_in = -side * (cp.nut_af / 2 + cp.nut_clear)
-            slots.append(_box(xk - cp.nut_slot_w / 2, xk + cp.nut_slot_w / 2, y_in, side * (w + 1),
-                              fb + lay["nut0"], fb + lay["nut1"]))
-            nuts.append(cq.Workplane("XY", origin=(xk, 0, fb + lay["nut0"] + cp.nut_clear))
-                        .polygon(6, cp.nut_corner).extrude(cp.nut_t))
-        return dict(holes=holes, slots=slots, nuts=nuts)
-
-    def _keyed_nut_wedge(self, hull: cq.Workplane, angle: float, xs: Tuple[float, ...]) -> cq.Workplane:
-        """Final mount wedge: keys on the pad, a clearance hole through each into the body and a nut slot."""
-        kp, g = self.kp, self.g
-        kw = kp.key_w / 2
-        parts = self.key_nut_parts(xs, angle)
-        # The nut and the hole below the pad must sit wholly in wedge material, or the slot breaks
-        # out somewhere other than its own mouth and the nut has nothing to bear on
-        below_pad = _box(-500, 500, -500, 500, -500, g.floor_bot)
-        for xk, nut, hole in zip(xs, parts["nuts"], parts["holes"]):
-            for name, solid in (("nut", nut), ("screw hole", hole.intersect(below_pad))):
-                posed = self.posed(solid, angle)
-                inside = _ivol(posed, hull)
-                if inside < _vol(posed) - 1e-3:
-                    raise RuntimeError(f"{angle:.0f} deg wedge: the key {name} at x={xk:.1f} is not inside the wedge "
-                                       f"({_vol(posed) - inside:.2f} mm^3 outside)")
-        body = hull
-        for cut in parts["holes"] + parts["slots"]:
-            body = body.cut(self.posed(cut, angle))
-        key = None
-        for xk in xs:
-            kb = _box(xk - kw, xk + kw, -kw, kw, g.floor_bot - 0.01, g.floor_bot + kp.key_h)
-            key = kb if key is None else key.union(kb)
-        for hole in parts["holes"]:
-            key = key.cut(hole)
-        return _clean(body.union(self.posed(key, angle)))
 
     def detent_layout(self) -> Dict[str, float]:
         """Tongue height, bump height and finger deflection, all derived from the groove and notch sizes."""
@@ -675,34 +623,6 @@ class Kit:
         key pockets and the flush M3 heads the cradle floor used to.
         """
         return replace(self.variants[vname], floor=self.variants[vname].floor + self.mp.fit + self.mp.floor_t)
-
-    def direct_key_xs(self, angle: float) -> Tuple[float, float]:
-        """
-        Final mount key positions (mount-frame x): key_pitch apart, centred at rail height, where
-        the wedge runs deepest under the pad; the cradle kit's pockets sit at the pad ends, where it
-        thins to nothing and a trapped nut would break out.
-        """
-        xc = self.rail_height_x(angle)
-        return (xc - self.kp.key_pitch / 2, xc + self.kp.key_pitch / 2)
-
-    def key_screw_layout(self) -> Dict[str, float]:
-        """
-        Final mount key screws, z in the case frame (outer floor = 0, up into the case): the head's
-        bearing face, the screw tip, and the nut slot (in the wedge, below the pad face at z = 0),
-        placed so the tip runs min_thread_past_nut past the nut.
-        """
-        kp, cp = self.kp, self.cp
-        bearing = kp.key_h + 0.2 + kp.key_floor_web          # 0.2: the key pocket's head room (build_direct_base)
-        tip = bearing - kp.key_screw_l
-        nut0 = tip + cp.min_thread_past_nut
-        nut1 = nut0 + cp.nut_t + 2 * cp.nut_clear
-        return dict(bearing=bearing, tip=tip, nut0=nut0, nut1=nut1)
-
-    def wedge_plus_x_side(self, angle: float) -> int:
-        """Case-local Y direction (+1/-1) that faces world +X at this pose: the wedge's top face as printed."""
-        g = self.g
-        probe = lambda y: self.posed(cq.Workplane().add(cq.Vertex.makeVertex(0, y, g.floor_bot)), angle).val().X
-        return 1 if probe(1.0) > probe(0.0) else -1
 
     def to_mount_frame(self, part: cq.Workplane, rot: int = 0) -> cq.Workplane:
         """Case part (outer floor at Z=0) -> mount frame (outer floor at g.floor_bot), turned `rot` deg about the lens axis."""
@@ -800,31 +720,40 @@ class Kit:
                 ticks = ticks.union(txt)
         return track, ticks, expected
 
-    def build_direct_base(self, vname: str, keys: Tuple[float, ...] = None, rot: int = 0) -> cq.Workplane:
+    def build_direct_base(self, vname: str) -> cq.Workplane:
         """
         Thick-floor base for the cradle-free mount. With a slide set up (the test build): the
-        dovetail, detent notches and engraved scale (issue #10). Without (the final): a key pocket
-        and a counterbored M3 button head at each of `keys` (mount-frame x, the case turned `rot`), or
-        at every key_xs when `keys` is None (symmetric: either way up; the viewer's display bases).
+        dovetail, detent notches and engraved scale (issue #10). Without (the final): the plain
+        thick-floor base, which build_direct_pose fuses with the wedge.
         """
-        kp, p = self.kp, self.direct_params(vname)
+        p = self.direct_params(vname)
         base = case.build_base(p)
         if self.slide is not None:
             rot = self.slide["rot"]
             track, scale, _ = self.slide_base_cuts(p)
             base = base.cut(self.from_mount_frame(track, rot)).cut(self.from_mount_frame(scale, rot))
             return _clean(base)
-        kw = kp.key_w / 2 + kp.key_clear
-        case_xs = self.key_xs if keys is None else [x if rot == 0 else -x for x in keys]
-        for xk in case_xs:
-            base = base.cut(_box(xk - kw, xk + kw, -kw, kw, -0.01, kp.key_h + 0.2))
-            bearing = self.key_screw_layout()["bearing"]
-            cbore = cq.Solid.makeCylinder(kp.key_head_d / 2 + kp.key_cbore_clear, p.floor + 1 - bearing,
-                                          pnt=cq.Vector(xk, 0, bearing), dir=cq.Vector(0, 0, 1))
-            hole = cq.Solid.makeCylinder(p.screw_clear_d / 2, p.floor + 1,
-                                         pnt=cq.Vector(xk, 0, -0.5), dir=cq.Vector(0, 0, 1))
-            base = base.cut(cq.Workplane().add(cbore)).cut(cq.Workplane().add(hole))
         return base
+
+    def from_world(self, part: cq.Workplane, angle: float) -> cq.Workplane:
+        """
+        Exact inverse of posed(): world -> mount frame. Built as (R^T, -R^T t) in a gp_Trsf, since
+        cq.Matrix.inverse() picks up enough roundoff for OCC to reject it as non-orthogonal; det(R)
+        is checked so a mirror cannot sneak in.
+        """
+        from OCP.gp import gp_Trsf
+        m = fm._matmul(fm._case_to_world(self.g, angle), [1, 0, 0, -self.shift, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+        r = [[m[4 * i + j] for j in range(3)] for i in range(3)]
+        t = [m[3], m[7], m[11]]
+        det = (r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1]) - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0])
+               + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]))
+        if abs(det - 1.0) > 1e-6:
+            raise RuntimeError(f"pose matrix is not a proper rotation (det {det})")
+        rt = [[r[j][i] for j in range(3)] for i in range(3)]
+        ti = [-sum(rt[i][k] * t[k] for k in range(3)) for i in range(3)]
+        trsf = gp_Trsf()
+        trsf.SetValues(*rt[0], ti[0], *rt[1], ti[1], *rt[2], ti[2])
+        return cq.Workplane().add(cq.Shape.cast(part.val().moved(cq.Location(trsf)).wrapped))
 
     # ---------- print orientation ----------
     @staticmethod
@@ -989,16 +918,31 @@ def self_check(kit: Kit, wedges: Dict[float, cq.Workplane], placements: Dict[flo
              len(wedges))
 
 
+def build_case_wedge(kit: Kit, vname: str, rot: int, angle: float) -> Tuple[cq.Workplane, cq.Workplane]:
+    """
+    The final's one piece: the thick-floor case base with the wedge built into its back, in the
+    case frame (as case.build_base), plus the wedge alone in world (for the pose and rail checks).
+    """
+    base = kit.build_direct_base(vname)
+    wedge = kit.build_wedge(angle)
+    fused = kit.posed(kit.to_mount_frame(base, rot), angle).union(wedge)
+    fused = _clean(kit.from_mount_frame(kit.from_world(fused, angle), rot))
+    if len(fused.solids().vals()) != 1 or not fused.val().isValid():
+        raise RuntimeError("case + wedge did not fuse into one valid solid")
+    # The wedge only meets the case back: the case's own volume is unchanged inside its outline
+    return fused, wedge
+
+
 def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz: float, shift: float,
                       vname: str, rot: int, out: str) -> List[str]:
     """
     The final, cradle-free mount for a pose picked in the viewer's Pose explorer (or read off the
-    slide test build's scale): a wedge that keys and screws straight into a thick-floor case base,
-    the M3s driven from inside the case on the bench before the board goes in, so nothing has to
-    be reached on the printer (the lens lands where the explorer put it). Explorer semantics: dy is the hinge-reference axis from the lip face (axis_Y),
-    dz is + up so drop = -dz, and the camera slides `shift` mm up its own axis. `vname`/`rot`
-    pick the case variant and which end is up (the cable corner). Runs the case's own checks,
-    the pose checks and printability, then writes wedge, base and lid STLs.
+    slide test build's scale): the case base with the wedge built into its back, one print that
+    slides onto the wall plate's rail, plus the lid (the lens lands where the explorer put it).
+    Explorer semantics: dy is the hinge-reference axis from the lip face (axis_Y), dz is + up so
+    drop = -dz, and the camera slides `shift` mm up its own axis. `vname`/`rot` pick the case
+    variant and which end is up (the cable corner). Runs the case's own checks, the pose checks
+    and printability, then writes the case-with-wedge and lid STLs.
     """
     kp = kit.kp
     kit.slide = None
@@ -1010,64 +954,45 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     log.info("Direct pose: %.1f deg, dy %.1f, dz %.1f, camera shift %.1f mm, %s case turned %d deg, floor %.1f mm",
              angle, dy, dz, shift, vname, rot, p.floor)
     case.validate(p)
-    base, lid = kit.build_direct_base(vname, kit.direct_key_xs(angle), rot), case.build_lid(p)
-    case.self_check(p, base, lid)                        # base/lid/board fit and the lens window, pockets included
-    wedge = kit.build_wedge(angle)
-    for name, part in [("plate", plate), ("wedge", wedge), ("base", base)]:
-        if len(part.solids().vals()) != 1 or not part.val().isValid():
-            raise RuntimeError(f"{name} is not a single valid solid")
-    held = [("case base", kit.to_mount_frame(base, rot)), ("lid", kit.to_mount_frame(lid, rot))]
-    check_pose(kit, angle, wedge, plate, held,
-               envelopes=[("case envelope", kit.to_mount_frame(case.build_size_mockup(p), rot))])
-    # Key screws: the button head sits in its counterbore below the floor top (so the board clears
-    # it), the nut sits whole in the wedge (checked as the wedge is built), and the screw, nut and
-    # head are in free space in the assembled joint
-    lay = kit.key_screw_layout()
-    if lay["bearing"] + kp.key_head_k > p.floor:
-        raise RuntimeError(f"M3 button head stands {lay['bearing'] + kp.key_head_k - p.floor:.2f} mm proud of the floor")
-    xs = kit.direct_key_xs(angle)
-    parts = kit.key_nut_parts(xs, angle)
-    base_m = kit.to_mount_frame(base, rot)
-    for xk, nut in zip(xs, parts["nuts"]):
-        fb = kit.g.floor_bot
-        screw = cq.Workplane().add(cq.Solid.makeCylinder(1.5, lay["bearing"] - lay["tip"], pnt=cq.Vector(xk, 0, fb + lay["tip"]),
-                                                         dir=cq.Vector(0, 0, 1)))
-        head = cq.Workplane().add(cq.Solid.makeCylinder(kp.key_head_d / 2, kp.key_head_k, pnt=cq.Vector(xk, 0, fb + lay["bearing"]),
-                                                        dir=cq.Vector(0, 0, 1)))
-        base_w = kit.posed(base_m, angle)
-        for name, solid, against in (("screw", screw, [base_w, wedge]), ("head", head, [base_w]), ("nut", nut, [wedge])):
-            solid_w = kit.posed(solid, angle)
-            for other in against:
-                v = _ivol(solid_w, other)
-                if v > 1e-3:
-                    raise RuntimeError(f"key {name} at x={xk:.1f} interferes with the mount ({v:.3f} mm^3)")
-    log.debug("Key screws M3 x %g button head: bearing z=%.2f, tip z=%.2f, nut slot z %.2f..%.2f (case frame)",
-              kp.key_screw_l, lay["bearing"], lay["tip"], lay["nut0"], lay["nut1"])
-    # check_pose's wedge-vs-base test is also the key-seat test: the keys stand key_h proud of the
-    # pad, so anywhere but inside a pocket they would cut into the floor
-    # Printability: the base prints open side down (case.print_base); on top of whatever the
-    # standard base overhangs that way (its floor bridging the cavity), each counterbore's
-    # bearing face is a small round bridge
-    cbore = math.pi * (kp.key_head_d / 2 + kp.key_cbore_clear) ** 2
+    lid = case.build_lid(p)
+    body, wedge = build_case_wedge(kit, vname, rot, angle)
+    plain = kit.build_direct_base(vname)
+    case.self_check(p, plain, lid)         # board fit, lens window, lid screws, nozzle, size mockup
+    # The wedge may only add material outside the case outline (below its back), so everything
+    # self_check proved about the plain base still holds for the one-piece part
+    hw = p.out_w / 2
+    outline = _box(p.out_x0 - 20, p.out_x1 + 20, -hw - 20, hw + 20, 0.0, p.base_h + p.lid_t + 20)
+    added = body.cut(plain)
+    inside = _ivol(added, outline)
+    log.debug("Wedge material inside the case outline: %.4f mm^3 (added %.1f mm^3 behind the case back)", inside, _vol(added))
+    if inside > 1e-3:
+        raise RuntimeError(f"the built-in wedge reaches into the case ({inside:.3f} mm^3)")
+    if len(plate.solids().vals()) != 1 or not plate.val().isValid():
+        raise RuntimeError("plate is not a single valid solid")
+    # Pose checks: the wedge against the cover, plate, toolhead and window and round the rail; the
+    # case (as an envelope: it is fused to the wedge) and the lid against the keep-outs
+    check_pose(kit, angle, wedge, plate, [("lid", kit.to_mount_frame(lid, rot))],
+               envelopes=[("case base", kit.to_mount_frame(kit.build_direct_base(vname), rot)),
+                          ("case envelope", kit.to_mount_frame(case.build_size_mockup(p), rot))])
+    # Printability: open side down (case.print_base). On top of what the standard base overhangs
+    # that way (its floor bridging the cavity), the wedge standing on the case back may add up to
+    # the same allowance a separate wedge had
     std = kit.variants[vname]
-    allowed_base = fm.overhang_area(case.print_base(std, case.build_base(std))) + len(xs) * cbore + 1.0
+    allowed = fm.overhang_area(case.print_base(std, case.build_base(std))) + kp.max_overhang_area
     printables = {"plate": (Kit.print_back_down(plate, 0.0), kp.max_overhang_area),
-                  "wedge": (kit.print_wedge(wedge), kp.max_overhang_area + 2 * kp.key_w * kp.key_h),
-                  "base": (case.print_base(p, base), allowed_base)}
-    for name, (part, allowed) in printables.items():
-        bb = part.val().BoundingBox()
-        if abs(bb.zmin) > 1e-3:
-            raise RuntimeError(f"{name} does not sit on the bed (zmin {bb.zmin:.3f})")
+                  "case + wedge": (case.print_base(p, body), allowed)}
+    for name, (part, limit) in printables.items():
+        if abs(_exact_zmin(part)) > 1e-3:
+            raise RuntimeError(f"{name} does not sit on the bed")
         area = fm.overhang_area(part)
-        log.debug("Overhang %s: %.1f mm^2 (allowed %.0f)", name, area, allowed)
-        if area > allowed:
+        log.debug("Overhang %s: %.1f mm^2 (allowed %.0f)", name, area, limit)
+        if area > limit:
             raise RuntimeError(f"{name}: {area:.0f} mm^2 of >45 deg overhang")
-    log.info("Direct pose self-check passed: case fit, lens clear, cover/plate/toolhead/window clear, keys seated, printable")
+    log.info("Direct pose self-check passed: case fit, lens clear, cover/plate/toolhead/window clear, rail fit, printable")
     os.makedirs(out, exist_ok=True)
     tag = f"{angle:g}deg_dy{dy:g}_dz{dz:g}_shift{shift:g}"
     vtag = vname.replace("+", "p").replace("-", "m")
-    files = {f"pose_wedge_{tag}.stl": kit.print_wedge(wedge),
-             f"pose_base_{vtag}_{tag}.stl": case.print_base(p, base),
+    files = {f"pose_casewedge_{vtag}_{tag}.stl": case.print_base(p, body),
              f"pose_lid_{vtag}.stl": case.print_lid(p, lid)}
     # Every file lands in print orientation, on the bed (the lid was once exported as assembled)
     for name, shape in files.items():
@@ -1081,8 +1006,6 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
         log.info("Wrote %s", path)
         paths.append(path)
     return paths
-
-
 
 
 def build_slide_test(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz: float, shift: float,
@@ -1364,9 +1287,8 @@ def explorer_block(kit: Kit, names: Dict[str, str], out_dir: str) -> dict:
     # Cradle-free mount (what --pose builds): thick-floor base and lid per variant,
     # already in the mount frame (outer floor at floor_bot), so the explorer poses them like the
     # cradle-held case. The nozzle tips move with the thicker floor.
-    # The slide test build (issue #10) for the chosen pose: its wedge is a world-fixed mesh the
-    # explorer shows when its angle/dy/dz match the pick, and every variant's base gets the
-    # dovetail, detents and scale (laid out for the chosen turn)
+    # The chosen pose: the final wedge is a world-fixed mesh the explorer shows when its
+    # angle/dy/dz match the pick (the slide test's travel still feeds the status line's clicks)
     a0, dy0, dz0, s0 = kp.chosen_pose
     cv, crot = kp.chosen_case.rsplit(":", 1)
     kit.set_drop(-dz0)
@@ -1377,8 +1299,11 @@ def explorer_block(kit: Kit, names: Dict[str, str], out_dir: str) -> dict:
 ]
     sl = kit.setup_slide(a0, cv, int(crot), outer)
     slide = {"s_min": sl["s_min"], "s_max": sl["s_max"], "s_nom": s0, "angle": a0, "dy": dy0, "dz": dz0}
+    # Shown at the chosen pose: the FINAL wedge (built into the case back, what --pose prints), not
+    # the slide test's; and the bases below are the final's plain thick floor
+    kit.slide = None
     for part, shape in {"wedge": kit.build_wedge(a0)}.items():
-        fn = f"viewer_kit_slide_{part}.stl"
+        fn = f"viewer_kit_final_{part}.stl"
         cq.exporters.export(shape, os.path.join(out_dir, fn), tolerance=0.02, angularTolerance=0.1)
         slide[part] = fn
     kit.set_drop(0.0)

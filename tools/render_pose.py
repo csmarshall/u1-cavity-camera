@@ -1,7 +1,7 @@
 """
 Section + iso of the mount (plate, wedge, thick-floor case) with the cover, toolhead and window keep-outs (world).
 Default: the slide TEST mount (wedge with detent tongue), sections at both slide-travel ends and the nominal shift.
---final: the keyed FINAL mount at SHIFT (what --pose prints), one section, an iso and a cable-end close-up.
+--final: the FINAL mount at SHIFT (what --pose prints: the wedge built into the case), a section, isos, and the print orientation.
 POSE_CASE=VARIANT:0|180 picks the case (default KitParams.chosen_case).
 """
 import argparse, os, sys, logging
@@ -37,25 +37,20 @@ def keepouts():
 
 if args.final:
     kit.slide = None
-    wedge = kit.build_wedge(a)
-    base = kit.build_direct_base(vname, kit.direct_key_xs(a), rot)
-    L = [rp.Layer("mount", wedge.val()), rp.Layer("plate", plate.val()),
-         rp.Layer("base", kit.posed(kit.to_mount_frame(base, rot), a).val()),
+    body, wedge = uk.build_case_wedge(kit, vname, rot, a)
+    L = [rp.Layer("base", kit.posed(kit.to_mount_frame(body, rot), a).val()), rp.Layer("plate", plate.val()),
          rp.Layer("lid", kit.posed(kit.to_mount_frame(lid, rot), a).val())]
     n_parts = len(L)
     tag = f"final_{a:g}_dy{dy:g}_dz{dz:g}_shift{s:g}"
     rp.render_section(L + keepouts(), "x", 0.0, f"Final mount {a:g} deg, dy {dy:g}, shift {s:g} mm, case {vname}:{rot}: "
-                      "centreline section", out + f"/{tag}_section.png")
-    # Close-up through the key screws (world X = 0 is the case's centre plane: screw axes and nut slots)
-    c = wedge.val().BoundingBox()
-    crop = uk._box(-30, 30, c.ymin - 2, c.ymax + 6, c.zmin - 2, c.zmax + 6)
-    rp.render_section([rp.Layer(l.name, l.shape.intersect(crop.val())) for l in L[:3]], "x", 0.0,
-                      f"Key joint: M3 x {kit.kp.key_screw_l:g} button heads from inside the case into nuts trapped in the wedge",
-                      out + f"/{tag}_keys_section.png")
+                      "centreline section (wedge built into the case)", out + f"/{tag}_section.png")
     rp.render_iso(L[:n_parts], f"Final mount {a:g} deg, dy {dy:g}, shift {s:g} mm, case {vname}:{rot}",
                   out + f"/{tag}_iso.png", elev=15, azim=-30)
     rp.render_iso(L[:n_parts] + keepouts(), f"Final mount from below: cable end vs the cover and toolhead keep-out",
                   out + f"/{tag}_below_iso.png", elev=-25, azim=-60)
+    rp.render_iso([rp.Layer("base", case.print_base(cp, body).val())],
+                  "Case with the wedge built in, as printed (lid seam on the bed)", out + f"/{tag}_print_iso.png",
+                  elev=25, azim=-50)
     print("wrote", out)
     sys.exit(0)
 outer = [kit.to_mount_frame(x, rot) for x in [case.build_base(cp), lid]]
