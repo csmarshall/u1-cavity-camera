@@ -77,7 +77,9 @@ class Params:
     lens_ring: bool = True
     lens_ring_d: float = 16.20   # iPhone 17 Pro rear camera ring
     lens_ring_h: float = 1.88    # ring height over the camera plateau (same drawing): no skirt is longer
-    ring_skirt_w: float = 1.4    # ASSUMED radial room for a protector's metal skirt: measure one
+    # Radial room for a protector's metal skirt outside the ring. Generous on purpose (Charles,
+    # 2026-11-30): brands differ in skirt OD; only the ring replica (lens_ring_d) has to match
+    ring_skirt_w: float = 3.0
     ring_groove_extra: float = 0.1   # groove this much deeper than the ring is tall
     ring_head_wall: float = 1.0  # lid material outside the groove
     ring_floor: float = 0.6      # lid left above the groove
