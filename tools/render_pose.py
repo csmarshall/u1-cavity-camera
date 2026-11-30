@@ -42,8 +42,6 @@ if args.final:
     L = [rp.Layer("mount", wedge.val()), rp.Layer("plate", plate.val()),
          rp.Layer("base", kit.posed(kit.to_mount_frame(base, rot), a).val()),
          rp.Layer("lid", kit.posed(kit.to_mount_frame(lid, rot), a).val())]
-    if cp.use_cap:
-        L.append(rp.Layer("cable", kit.posed(kit.to_mount_frame(case.build_cable_cap(cp), rot), a).val()))
     n_parts = len(L)
     tag = f"final_{a:g}_dy{dy:g}_dz{dz:g}_shift{s:g}"
     rp.render_section(L + keepouts(), "x", 0.0, f"Final mount {a:g} deg, dy {dy:g}, shift {s:g} mm, case {vname}:{rot}: "
@@ -60,7 +58,7 @@ if args.final:
                   out + f"/{tag}_below_iso.png", elev=-25, azim=-60)
     print("wrote", out)
     sys.exit(0)
-outer = [kit.to_mount_frame(x, rot) for x in [case.build_base(cp), lid] + ([case.build_cable_cap(cp)] if cp.use_cap else [])]
+outer = [kit.to_mount_frame(x, rot) for x in [case.build_base(cp), lid]]
 sl = kit.setup_slide(a, vname, rot, outer)
 wedge = kit.build_wedge(a)
 base = kit.build_direct_base(vname)
@@ -70,8 +68,6 @@ for label, shift in (("min", math.ceil(sl["s_min"])), ("nominal", s), ("max", ma
     L = [rp.Layer("mount", wedge.val()), rp.Layer("plate", plate.val()),
          rp.Layer("base", kit.posed(kit.to_mount_frame(base, rot), a).val()),
          rp.Layer("lid", kit.posed(kit.to_mount_frame(lid, rot), a).val())]
-    if cp.use_cap:
-        L.append(rp.Layer("cable", kit.posed(kit.to_mount_frame(case.build_cable_cap(cp), rot), a).val()))
     n_parts = len(L)
     L += [rp.Layer("cover", kit.g.to_world(kit.g.cover()).intersect(uk._box(-40, 40, -40, 40, -80, 40)).val(), 0.35),
           rp.Layer("toolhead keep-out", kit.toolhead().intersect(uk._box(-40, 40, -40, 60, -80, 40)).val(), 0.35),

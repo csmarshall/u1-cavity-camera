@@ -47,8 +47,7 @@ def main() -> None:
     cp = kit.direct_params(vname)
     kit.half_w = cp.out_w / 2
     lid = case.build_lid(cp)
-    outer = [kit.to_mount_frame(x, rot) for x in [case.build_base(cp), lid]
-             + ([case.build_cable_cap(cp)] if cp.use_cap else [])]
+    outer = [kit.to_mount_frame(x, rot) for x in [case.build_base(cp), lid]]
     sl = kit.setup_slide(a, vname, rot, outer)
     wedge_w = kit.build_wedge(a)
     base_m = kit.to_mount_frame(kit.build_direct_base(vname), rot)

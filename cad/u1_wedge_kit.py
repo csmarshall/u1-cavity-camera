@@ -16,7 +16,7 @@ Pieces:
                 the cable between top and bottom corners), and wall notches
                 at all four corners for side-exit cases.
   cases       - end exit, side_end +Y, side_end -Y (elp_16mp_case.py); one
-                cable cap fits all three.
+                nozzle halves on base and lid (no loose cap).
 
 Frames: world as in u1_front_mount.py (X along the wall, Y into the printer,
 Z up, lip face at Y=0, plate on Z 0..plate_h). Portrait below: the case hangs
@@ -951,7 +951,7 @@ def self_check(kit: Kit, wedges: Dict[float, cq.Workplane], placements: Dict[flo
             raise RuntimeError(f"{name} is not a single valid solid")
     # Cradle holds every case variant both ways round
     for vname, v in kit.cradle_variants.items():
-        parts = [case.build_base(v), case.build_lid(v)] + ([case.build_cable_cap(v)] if v.use_cap else [])
+        parts = [case.build_base(v), case.build_lid(v)]
         for rot in (0, 180):
             for p in parts:
                 vol = _ivol(cradle, p.rotate((0, 0, 0), (0, 0, 1), rot))
@@ -998,7 +998,7 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     be reached on the printer (the lens lands where the explorer put it). Explorer semantics: dy is the hinge-reference axis from the lip face (axis_Y),
     dz is + up so drop = -dz, and the camera slides `shift` mm up its own axis. `vname`/`rot`
     pick the case variant and which end is up (the cable corner). Runs the case's own checks,
-    the pose checks and printability, then writes wedge, base, lid (and cable cap) STLs.
+    the pose checks and printability, then writes wedge, base and lid STLs.
     """
     kp = kit.kp
     kit.slide = None
@@ -1012,14 +1012,11 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     case.validate(p)
     base, lid = kit.build_direct_base(vname, kit.direct_key_xs(angle), rot), case.build_lid(p)
     case.self_check(p, base, lid)                        # base/lid/board fit and the lens window, pockets included
-    cap = case.build_cable_cap(p) if p.use_cap else None
     wedge = kit.build_wedge(angle)
     for name, part in [("plate", plate), ("wedge", wedge), ("base", base)]:
         if len(part.solids().vals()) != 1 or not part.val().isValid():
             raise RuntimeError(f"{name} is not a single valid solid")
     held = [("case base", kit.to_mount_frame(base, rot)), ("lid", kit.to_mount_frame(lid, rot))]
-    if cap is not None:
-        held.append(("cable cap", kit.to_mount_frame(cap, rot)))
     check_pose(kit, angle, wedge, plate, held,
                envelopes=[("case envelope", kit.to_mount_frame(case.build_size_mockup(p), rot))])
     # Key screws: the button head sits in its counterbore below the floor top (so the board clears
@@ -1048,13 +1045,15 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
               kp.key_screw_l, lay["bearing"], lay["tip"], lay["nut0"], lay["nut1"])
     # check_pose's wedge-vs-base test is also the key-seat test: the keys stand key_h proud of the
     # pad, so anywhere but inside a pocket they would cut into the floor
-    # Printability: the base prints floor down as always; its pocket ceilings are 10 mm bridges
-    # on top of whatever the standard base already overhangs
-    pocket = kp.key_w + 2 * kp.key_clear
-    allowed_base = fm.overhang_area(case.build_base(kit.variants[vname])) + len(xs) * pocket ** 2 + 1.0
+    # Printability: the base prints open side down (case.print_base); on top of whatever the
+    # standard base overhangs that way (its floor bridging the cavity), each counterbore's
+    # bearing face is a small round bridge
+    cbore = math.pi * (kp.key_head_d / 2 + kp.key_cbore_clear) ** 2
+    std = kit.variants[vname]
+    allowed_base = fm.overhang_area(case.print_base(std, case.build_base(std))) + len(xs) * cbore + 1.0
     printables = {"plate": (Kit.print_back_down(plate, 0.0), kp.max_overhang_area),
                   "wedge": (kit.print_wedge(wedge), kp.max_overhang_area + 2 * kp.key_w * kp.key_h),
-                  "base": (base, allowed_base)}
+                  "base": (case.print_base(p, base), allowed_base)}
     for name, (part, allowed) in printables.items():
         bb = part.val().BoundingBox()
         if abs(bb.zmin) > 1e-3:
@@ -1068,11 +1067,9 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     tag = f"{angle:g}deg_dy{dy:g}_dz{dz:g}_shift{shift:g}"
     vtag = vname.replace("+", "p").replace("-", "m")
     files = {f"pose_wedge_{tag}.stl": kit.print_wedge(wedge),
-             f"pose_base_{vtag}_{tag}.stl": base,
+             f"pose_base_{vtag}_{tag}.stl": case.print_base(p, base),
              f"pose_lid_{vtag}.stl": case.print_lid(p, lid)}
-    if cap is not None:
-        files[f"pose_cable_cap_{vtag}.stl"] = case.print_cap(p, cap)
-    # Every file lands in print orientation, on the bed (the lid and cap were once exported as assembled)
+    # Every file lands in print orientation, on the bed (the lid was once exported as assembled)
     for name, shape in files.items():
         zmin = _exact_zmin(shape)
         if abs(zmin) > 1e-3:
@@ -1097,7 +1094,7 @@ def build_slide_test(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz:
     the elevation by hand while watching the stream, read the scale at the pointer, then print the
     final with --pose ANGLE DY DZ <reading>. Runs the case's checks, every pose check at both travel
     ends and the nominal, the slide checks and printability; writes slidetest wedge + base STLs
-    (the lid and cap are the final's).
+    (the lid is the final's).
     """
     kp = kit.kp
     kit.set_drop(-dz)
@@ -1109,8 +1106,7 @@ def build_slide_test(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz:
              angle, dy, dz, shift, vname, rot)
     case.validate(p)
     lid = case.build_lid(p)
-    cap = case.build_cable_cap(p) if p.use_cap else None
-    outer = [kit.to_mount_frame(x, rot) for x in [case.build_base(p), lid] + ([cap] if cap is not None else [])]
+    outer = [kit.to_mount_frame(x, rot) for x in [case.build_base(p), lid]]
     sl = kit.setup_slide(angle, vname, rot, outer)
     check_slide(kit, p)
     base = kit.build_direct_base(vname)
@@ -1120,8 +1116,6 @@ def build_slide_test(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz:
         if len(part.solids().vals()) != 1 or not part.val().isValid():
             raise RuntimeError(f"{name} is not a single valid solid")
     held = [("case base", kit.to_mount_frame(base, rot)), ("lid", kit.to_mount_frame(lid, rot))]
-    if cap is not None:
-        held.append(("cable cap", kit.to_mount_frame(cap, rot)))
     env = [("case envelope", kit.to_mount_frame(case.build_size_mockup(p), rot))]
     # The wedge is world-fixed; the case slides under it. Every pose check at both travel ends and
     # the nominal: also the tongue-in-dovetail, bump-in-notch and closed-end stop test (each of
@@ -1367,7 +1361,7 @@ def explorer_block(kit: Kit, names: Dict[str, str], out_dir: str) -> dict:
     for vname, v in kit.variants.items():
         tip = v.place_exit(cq.Workplane().add(cq.Vertex.makeVertex(v.nozzle_l, 0, v.cable_z))).val().toTuple()
         tips[vname.replace("+", "p").replace("-", "m")] = list(tip)
-    # Cradle-free mount (what --pose builds): thick-floor base (+ cable cap) and lid per variant,
+    # Cradle-free mount (what --pose builds): thick-floor base and lid per variant,
     # already in the mount frame (outer floor at floor_bot), so the explorer poses them like the
     # cradle-held case. The nozzle tips move with the thicker floor.
     # The slide test build (issue #10) for the chosen pose: its wedge is a world-fixed mesh the
@@ -1380,7 +1374,7 @@ def explorer_block(kit: Kit, names: Dict[str, str], out_dir: str) -> dict:
     cp = kit.direct_params(cv)
     kit.half_w = cp.out_w / 2
     outer = [kit.to_mount_frame(x, int(crot)) for x in [case.build_base(cp), case.build_lid(cp)]
-             + ([case.build_cable_cap(cp)] if cp.use_cap else [])]
+]
     sl = kit.setup_slide(a0, cv, int(crot), outer)
     slide = {"s_min": sl["s_min"], "s_max": sl["s_max"], "s_nom": s0, "angle": a0, "dy": dy0, "dz": dz0}
     for part, shape in {"wedge": kit.build_wedge(a0)}.items():
@@ -1394,8 +1388,6 @@ def explorer_block(kit: Kit, names: Dict[str, str], out_dir: str) -> dict:
         p = kit.direct_params(vname)
         vtag = vname.replace("+", "p").replace("-", "m")
         solids = [kit.to_mount_frame(kit.build_direct_base(vname)).val()]
-        if p.use_cap:
-            solids.append(kit.to_mount_frame(case.build_cable_cap(p)).val())
         meshes = {"base": cq.Workplane().add(cq.Compound.makeCompound(solids)), "lid": kit.to_mount_frame(case.build_lid(p))}
         direct[vtag] = {}
         for part, shape in meshes.items():
@@ -1427,7 +1419,7 @@ def write_viewer(kit: Kit, by_drop, plate, cradle, out: str) -> None:
     files = {"plate": plate, "cradle": cradle}
     for vname, v in kit.cradle_variants.items():       # shown in the cradle: the plain lid (see Kit.__init__)
         base = case.build_base(v).val()
-        solids = [base] + ([case.build_cable_cap(v).val()] if v.use_cap else [])
+        solids = [base]
         files[f"case_{vname}_base"] = cq.Workplane().add(cq.Compound.makeCompound(solids))
         files[f"case_{vname}_lid"] = case.build_lid(v)
     for d, (wd, _) in by_drop.items():

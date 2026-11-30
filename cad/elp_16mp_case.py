@@ -113,6 +113,9 @@ class Params:
     # Allowed repeated-flex strain for the print material. Charles prints in PC-GF (2026-11-24): printed
     # 30% GF-PC breaks at ~2.5% (Owens Corning XSTRAND GF30-PC TDS), so flexures get ~1%. PETG/ASA was 2%.
     max_strain: float = 0.01
+    # Longest flat bridge allowed in print: the base prints open side down (print_base), so its
+    # floor bridges the cavity. 10 mm is a conservative span for PC-GF on a tuned profile.
+    max_bridge: float = 10.0
     # screw options: M3 countersunk through the lid into a hex nut trapped in a slot in each end
     # block, so nothing cuts its own thread in PC-GF (Charles 2026-11-30; he has M3 x 6 / x 10
     # countersunk and M3 nuts). The nut slides in from a long side face, corners along X.
@@ -130,24 +133,19 @@ class Params:
     cable_w: float = 3.6         # slot width (fits a 4-wire bundle; widen for a flat cable)
     cable_bay_l: float = 4.0     # free space past the board end for the plug and cable bend
     cable_y: float = -2.4        # end-slot centre across the end wall
-    # Heat-shrink nozzle on the cable end (end exit only). Part of the base only:
-    # a ridged C-channel whose bottom sits on the print bed, so no supports are
-    # needed and the lid stays flat. The cable lies in the channel's round
-    # bottom; heat shrink over channel + cable closes it and grips the ridges.
+    # Heat-shrink nozzle on the cable exit: a ridged tube split at the lid seam. The cable axis
+    # runs at the lid's underside (z = base_h), so the lower half of the bore and nozzle belongs to
+    # the base and the upper half to the lid: no loose cap (Charles, 2026-11-30; the old separate
+    # cap and lid tongue are gone). The base prints open side down (lid seam on the bed, nozzle
+    # half split face down, dome up); the lid prints outer face down, so its nozzle half is cut
+    # flat at the lid's outer face and lies on the bed. Heat shrink over both halves + cable
+    # closes the tube and grips the ridges.
     nozzle: bool = True
     nozzle_r: float = 3.4        # outer radius at the ridge peaks
     nozzle_valley_r: float = 2.7 # outer radius in the valleys
     nozzle_collar_l: float = 1.0 # plain full-radius section at the root
     nozzle_ridges: int = 3       # number of barbs
     ridge_pitch: float = 3.0     # barb spacing
-    nozzle_flat: float = 0.4     # flattening of the bottom so it sits on the bed
-    # Closed cable path: the base keeps only the lower half of the nozzle, a
-    # separate cap (printed split face down) is the upper half, and a tongue on
-    # the lid fills the end-wall slot above the bore. Heat shrink clamps base
-    # half + cap into one round ridged tube. A tongue on the cap itself would
-    # hang unsupported in print, so the end-wall closure belongs to the lid.
-    cable_cap: bool = True
-    cap_fit: float = 0.15        # side clearance of the lid tongue in the end-wall slot
     cable_clear: float = 0.15    # radial clearance between the cable and the bore (cable OD = cable_w - 2x this)
     stop_l: float = 1.0          # length of the board stop nubs at the bay boundary
     stop_w: float = 1.0          # width of each nub (PCB edge zone only)
@@ -263,10 +261,8 @@ class Params:
     @property
     def cable_z(self):
         """Cable axis height through the end wall (nozzle axis), else None."""
-        return self.nozzle_r - self.nozzle_flat if self.use_nozzle else None
+        return self.base_h if self.use_nozzle else None
 
-    @property
-    def use_cap(self): return self.use_nozzle and self.cable_cap
 
     @property
     def nozzle_l(self): return self.nozzle_collar_l + self.nozzle_ridges * self.ridge_pitch + 0.5
@@ -379,6 +375,8 @@ def validate(p: Params) -> None:
     if p.rail_w * 2 >= p.cav_w:
         raise ValueError("rail_w too large: rails would close the cavity")
     min_web = 0.8
+    if p.cav_w > p.max_bridge:
+        raise ValueError(f"the floor bridges {p.cav_w:.1f} mm when the base prints open side down (limit {p.max_bridge})")
 
     if p.cable_exit == "side":
         if abs(p.cable_x) + p.cable_w / 2 > p.cav_l / 2:
@@ -396,8 +394,12 @@ def validate(p: Params) -> None:
     if p.use_nozzle:
         if p.nozzle_valley_r - p.cable_w / 2 < 0.8:
             raise ValueError("nozzle wall too thin in the valleys; raise nozzle_valley_r or narrow cable_w")
-        if p.cable_z - p.cable_w / 2 < 0.8:
-            raise ValueError("nozzle bore too close to the bed; reduce nozzle_flat")
+        if p.lid_t - p.cable_w / 2 < min_web - 1e-6:
+            raise ValueError(f"cable bore leaves {p.lid_t - p.cable_w / 2:.2f} mm of lid over it (lid_t {p.lid_t})")
+        if p.cable_z - p.nozzle_r < 0:
+            raise ValueError("nozzle hangs below the case back")
+        log.debug("Nozzle split at the lid seam z=%.2f: lid half cut flat %.2f mm at the lid face",
+                  p.cable_z, max(0.0, p.nozzle_r - p.lid_t))
         if p.cable_exit == "end" and abs(p.cable_y) + p.nozzle_r > p.out_w / 2:
             raise ValueError("nozzle sticks out past the long side of the case")
         if p.closure == "snap" and p.cable_exit == "end":
@@ -533,8 +535,16 @@ def build_nozzle(p: Params) -> cq.Workplane:
     body = (cq.Workplane("XY").polyline(pts).close()
             .revolve(360, (0, 0, 0), (1, 0, 0))
             .translate((-0.2, 0, p.cable_z)))  # 0.2 overlap fuses it to the wall face
-    # Flatten the bottom so it sits on the bed (no supports)
-    return p.place_exit(body).intersect(_box(-200, 200, -200, 200, 0, 50))
+    # Flat on top at the lid's outer face, so the lid's half lies on the bed as printed
+    return p.place_exit(body).intersect(_box(-200, 200, -200, 200, -50, p.base_h + p.lid_t))
+
+
+def nozzle_half(p: Params, upper: bool) -> cq.Workplane:
+    """The nozzle's half above (lid) or below (base) the lid seam, outside the wall, bore cut."""
+    seam = p.cable_z
+    zs = (seam, seam + 50) if upper else (seam - 50, seam)
+    half = build_nozzle(p).intersect(_box(-200, 200, -200, 200, *zs))
+    return half.cut(_cable_bore(p, -1, p.cable_w / 2))
 
 
 def _cable_bore(p: Params, u0: float, r: float) -> cq.Workplane:
@@ -549,24 +559,6 @@ def _exit_box(p: Params, u0, u1, v0, v1, z0, z1) -> cq.Workplane:
     return p.place_exit(_box(u0, u1, v0, v1, z0, z1))
 
 
-def build_cable_cap(p: Params) -> cq.Workplane:
-    """Upper half of the ridged nozzle, outside the end face, with the bore groove underneath."""
-    r_out = p.nozzle_r + 1
-    cap = build_nozzle(p).intersect(_exit_box(p, 0, p.nozzle_l + 1, -r_out, r_out, p.cable_z, 50))
-    cap = cap.cut(_cable_bore(p, -1, p.cable_w / 2))
-    log.debug("Cable cap: %s exit, z %.2f..%.2f", p.cable_exit, p.cable_z, p.cable_z + p.nozzle_r)
-    return cap
-
-
-def build_lid_tongue(p: Params) -> cq.Workplane:
-    """Bar hanging from the lid into the end-wall slot, flat bottom on top of the bore circle."""
-    r_b = p.cable_w / 2
-    z_bot = p.cable_z + r_b
-    half = r_b - p.cap_fit
-    log.debug("Lid tongue: %s exit, +/- %.2f, z %.2f..%.2f", p.cable_exit, half, z_bot, p.base_h)
-    return _exit_box(p, -p.exit_wall, 0, -half, half, z_bot, p.base_h)
-
-
 def mock_cable(p: Params) -> cq.Workplane:
     """Cable stand-in along the bore, cable_clear smaller in radius than the bore."""
     return _cable_bore(p, -(p.exit_wall + 0.1), p.cable_w / 2 - p.cable_clear)
@@ -577,9 +569,12 @@ def print_lid(p: Params, part: cq.Workplane) -> cq.Workplane:
     return part.translate((0, 0, -(p.base_h + p.lid_t))).rotate((0, 0, 0), (1, 0, 0), 180)
 
 
-def print_cap(p: Params, cap: cq.Workplane) -> cq.Workplane:
-    """Cable cap in print orientation: split face (with the bore groove) down on the bed."""
-    return cap.translate((0, 0, -p.cable_z))
+def print_base(p: Params, part: cq.Workplane) -> cq.Workplane:
+    """
+    Base in print orientation: open side (the lid seam) down on the bed, so its half of the
+    split nozzle lies split face down. The floor prints as a bridge across the cavity.
+    """
+    return part.translate((0, 0, -p.base_h)).rotate((0, 0, 0), (1, 0, 0), 180)
 
 
 def build_base(p: Params) -> cq.Workplane:
@@ -603,19 +598,11 @@ def build_base(p: Params) -> cq.Workplane:
             base = base.union(_box(x0, x0 + p.stop_l, side * cw, side * (cw - p.stop_w),
                                    p.floor, p.z_pcb_top + 1.0))
         if p.use_nozzle:
-            base = base.union(build_nozzle(p))
-            u_in, u_end = -(p.exit_wall + 0.1), p.nozzle_l + 0.1
-            r_b = p.cable_w / 2
-            # Round-bottomed bore along the cable axis, through the wall and nozzle
-            base = base.cut(_cable_bore(p, u_in, r_b))
-            # Open-top slot above the bore so the cable lays in from above
-            base = base.cut(_exit_box(p, u_in, u_end, -r_b, r_b, p.cable_z, p.base_h + 1))
-            if p.use_cap:
-                # Upper half of the nozzle belongs to the cap
-                r_out = p.nozzle_r + 1
-                base = base.cut(_exit_box(p, 0, u_end + 1, -r_out, r_out, p.cable_z, p.base_h + 1))
-            log.debug("Nozzle: axis z=%.2f, peak r=%.2f, valley r=%.2f, length %.1f, cap=%s",
-                      p.cable_z, p.nozzle_r, p.nozzle_valley_r, p.nozzle_l, p.use_cap)
+            # Lower half of the nozzle, and the lower half of the bore as a groove in the wall top
+            base = base.union(nozzle_half(p, upper=False))
+            base = base.cut(_cable_bore(p, -(p.exit_wall + 0.1), p.cable_w / 2))
+            log.debug("Nozzle: axis z=%.2f (lid seam), peak r=%.2f, valley r=%.2f, length %.1f",
+                      p.cable_z, p.nozzle_r, p.nozzle_valley_r, p.nozzle_l)
         else:
             base = base.cut(_box(p.cav_x1 - 0.1, p.out_x1 + 0.1,
                                  p.cable_y - p.cable_w / 2, p.cable_y + p.cable_w / 2,
@@ -707,8 +694,10 @@ def build_lid(p: Params) -> cq.Workplane:
             lid = lid.union(_hook(p, h))
         log.debug("Added %d snap hooks", len(p.hooks()))
 
-    if p.use_cap:
-        lid = lid.union(build_lid_tongue(p))
+    if p.use_nozzle:
+        # Upper half of the nozzle, and the upper half of the bore as a groove in the lid underside
+        lid = lid.union(nozzle_half(p, upper=True))
+        lid = lid.cut(_cable_bore(p, -(p.exit_wall + 0.1), p.cable_w / 2))
 
     lid = lid.union(build_ledges(p))
     return lid
@@ -766,8 +755,6 @@ def build_size_mockup(p: Params) -> cq.Workplane:
         body = body.union(build_nozzle(p))
         r_b = p.cable_w / 2
         body = body.cut(_cable_bore(p, -0.2, r_b))
-        if not p.use_cap:
-            body = body.cut(_exit_box(p, -0.2, p.nozzle_l + 0.1, -r_b, r_b, p.cable_z, p.base_h + 1))
     # Lens window cone, same as the lid, so the opening reads true
     d_in, d_out = p.window_d_at(p.front_gap), p.window_d_at(p.front_gap + p.lid_t)
     slope = (d_out - d_in) / 2 / p.lid_t
@@ -860,22 +847,18 @@ def self_check(p: Params, base: cq.Workplane, lid: cq.Workplane) -> None:
     checks = {"base vs lid": base.intersect(lid),
               "base vs module": base.intersect(module),
               "lid vs module": lid.intersect(module)}
-    if p.use_cap:
-        cap, cable = build_cable_cap(p), mock_cable(p)
-        checks.update({"base vs cap": base.intersect(cap), "lid vs cap": lid.intersect(cap),
-                       "cable vs base": cable.intersect(base), "cable vs lid": cable.intersect(lid),
-                       "cable vs cap": cable.intersect(cap)})
-        if len(cap.solids().vals()) != 1 or not cap.val().isValid():
-            raise RuntimeError("cable cap is not a single valid solid")
-        # Outside the end face, base half + cap must rebuild the whole ridged nozzle
+    if p.use_nozzle:
+        cable = mock_cable(p)
+        checks.update({"cable vs base": cable.intersect(base), "cable vs lid": cable.intersect(lid)})
+        # Outside the wall, the base's half + the lid's half must rebuild the whole ridged nozzle
         # (minus the bore), or the heat shrink has a gap to fall into
         r_out = p.nozzle_r + 1
-        zone = _exit_box(p, 0, p.nozzle_l + 1, -r_out, r_out, -1, 50)
+        zone = _exit_box(p, 0, p.nozzle_l + 1, -r_out, r_out, -50, 50)
         want = build_nozzle(p).cut(_cable_bore(p, -1, p.cable_w / 2)).intersect(zone).val().Volume()
-        got = base.intersect(zone).val().Volume() + cap.val().Volume()
-        log.debug("Nozzle outside end face: base half + cap = %.2f mm^3, full nozzle = %.2f mm^3", got, want)
+        got = sum(s_.Volume() for part in (base, lid) for s_ in part.intersect(zone).solids().vals())
+        log.debug("Nozzle outside the wall: base half + lid half = %.2f mm^3, full nozzle = %.2f mm^3", got, want)
         if abs(got - want) > 0.01 * want:
-            raise RuntimeError(f"base half + cap ({got:.1f} mm^3) do not rebuild the nozzle ({want:.1f} mm^3)")
+            raise RuntimeError(f"base half + lid half ({got:.1f} mm^3) do not rebuild the nozzle ({want:.1f} mm^3)")
     if p.closure == "screw":
         # Each lid screw (M3 shank, tip to lid top) and its nut, seated mid-slot, must sit in free space
         z_bot, _ = p.nut_z
@@ -902,8 +885,6 @@ def self_check(p: Params, base: cq.Workplane, lid: cq.Workplane) -> None:
     if len(mockup.solids().vals()) != 1 or not mockup.val().isValid():
         raise RuntimeError("size mockup is not a single valid solid")
     asm = base.union(lid)
-    if p.use_cap:
-        asm = asm.union(build_cable_cap(p))
     bb_asm = asm.val().BoundingBox()
     bb_mock = mockup.val().BoundingBox()
     for axis in ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax"):
@@ -976,25 +957,18 @@ def main() -> None:
     flip_lid = lambda part: print_lid(p, part)
     lid_print = flip_lid(lid)
     exports = {
-        "elp_16mp_base.stl": base,
+        "elp_16mp_base.stl": print_base(p, base),
         "elp_16mp_lid.stl": lid_print,
         "view_lid.stl": lid,
         "view_module.stl": mock_module(p),
         "elp_16mp_case.step": cq.Assembly().add(base, name="base").add(lid, name="lid").toCompound(),
     }
     exports["elp_16mp_size_mockup.stl"] = build_size_mockup(p)
-    if p.use_cap:
-        cap = build_cable_cap(p)
-        # Split face (with the bore groove) down on the bed
-        exports["elp_16mp_cable_cap.stl"] = print_cap(p, cap)
-        # Viewer shows the cap in place with the base (both are fitted before the lid)
-        exports["view_base.stl"] = cq.Workplane().add(cq.Compound.makeCompound([base.val(), cap.val()]))
+    exports["view_base.stl"] = base
     # Iteration STEP: named, coloured bodies in assembled position, case coordinates
     iteration = (cq.Assembly(name="elp_16mp_iteration")
                  .add(base, name="case_base", color=cq.Color(0.31, 0.49, 0.67))
                  .add(lid, name="case_lid", color=cq.Color(0.85, 0.55, 0.23))
-                 .add(build_cable_cap(p) if p.use_cap else cq.Workplane(), name="case_cable_cap",
-                      color=cq.Color(0.85, 0.75, 0.35))
                  .add(mock_module(p), name="ref_camera_mock", color=cq.Color(0.24, 0.60, 0.37))
                  .add(build_size_mockup(p).translate((0, -40, 0)), name="ref_size_mockup_offset_-40y",
                       color=cq.Color(0.69, 0.37, 0.63))

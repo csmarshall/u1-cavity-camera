@@ -49,7 +49,7 @@ def main() -> None:
 
     with open(args.viewer) as f:
         html = f.read()
-    # Base as displayed: base + cable cap when the case script wrote it, else the printable base
+    # Base as displayed (assembled orientation) when the case script wrote it, else the printable base
     base_stl = os.path.join(args.stl_dir, "view_base.stl")
     if not os.path.exists(base_stl):
         base_stl = os.path.join(args.stl_dir, "elp_16mp_base.stl")

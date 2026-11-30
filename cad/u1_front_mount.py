@@ -219,8 +219,6 @@ class Geometry:
         """
         mp = self.mp
         parts = [build_cradle(self)] + [case.build_base(self.cp), case.build_lid(self.cp)]
-        if self.cp.use_cap:
-            parts.append(case.build_cable_cap(self.cp))
         tilts = []
         t = 0.0
         while t <= mp.tilt_max + 1e-9:
@@ -526,7 +524,7 @@ def self_check(g: Geometry, wedge_angle: float) -> None:
     mp, cp = g.mp, g.cp
     plate, cradle = build_plate(g), build_cradle(g)
     base, lid = case.build_base(cp), case.build_lid(cp)
-    case_parts = [base, lid] + ([case.build_cable_cap(cp)] if cp.use_cap else [])
+    case_parts = [base, lid]
     for name, part in (("plate", plate), ("cradle", cradle)):
         if len(part.solids().vals()) != 1 or not part.val().isValid():
             raise RuntimeError(f"{name} is not a single valid solid")
@@ -692,7 +690,7 @@ def write_viewer_configs(out_dir: str) -> None:
         if case_over:
             # This config's case differs from the default one embedded in the viewer
             base_c = case.build_base(cp)
-            parts = [base_c.val()] + ([case.build_cable_cap(cp).val()] if cp.use_cap else [])
+            parts = [base_c.val()]
             files["case_base"] = f"viewer_{key}_case_base.stl"
             files["case_lid"] = f"viewer_{key}_case_lid.stl"
             cq.exporters.export(cq.Workplane().add(cq.Compound.makeCompound(parts)),
@@ -776,8 +774,6 @@ def main() -> None:
            .add(w(g.pose(case.build_fov_pyramid(cp, cp.stream_aspect_w, cp.stream_aspect_h), args.tilt)),
                 name="ref_fov_stream_16x9", color=cq.Color(0.88, 0.29, 0.29, 0.25))
            .add(_box(-300, 300, -5, 0, -100, 60), name="ref_wall_plane_Y0", color=cq.Color(0.8, 0.8, 0.8, 0.3)))
-    if cp.use_cap:
-        asm.add(w(g.pose(case.build_cable_cap(cp), args.tilt)), name="case_cable_cap", color=cq.Color(0.85, 0.75, 0.35))
     path = os.path.join(args.out, f"u1_front_mount{o}.step")
     asm.save(path)
     log.info("Wrote %s (%d bytes); world: X along wall, Y into printer, Z up, wall at Y=0, plate Z 0..%.0f",

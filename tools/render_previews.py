@@ -200,10 +200,8 @@ def views(p: case.Params) -> Dict[str, Callable[[str], None]]:
     base, lid = case.build_base(p).val(), case.build_lid(p).val()
     module = case.mock_module(p).val()
     hook_cable_end = p.hooks()[1]
-    cap = case.build_cable_cap(p).val() if p.use_cap else None
     cable = case.mock_cable(p).val()
-    asm = [Layer("base", base), Layer("lid", lid), Layer("module", module)] + \
-        ([Layer("mount", cap)] if cap is not None else [])
+    asm = [Layer("base", base), Layer("lid", lid), Layer("module", module)]
     cable_layers = asm + [Layer("cable", cable)]
     c_base, c_lid = case.build_coupon(p, case.build_base(p), case.build_lid(p))
     coupon_base_print = c_base.val()
@@ -212,7 +210,7 @@ def views(p: case.Params) -> Dict[str, Callable[[str], None]]:
                         .translate((0, p.out_w + 6, 0)).val())
     g = mount.Geometry(p, mount.MountParams())
     plate_w, cradle_c = mount.build_plate(g).val(), mount.build_cradle(g)
-    case_parts = [base, lid] + ([cap] if cap is not None else [])
+    case_parts = [base, lid]
 
     def mount_layers(tilt: float, with_fov: bool = False) -> list:
         """Plate fixed; cradle and case posed at `tilt` degrees down."""
@@ -265,12 +263,12 @@ def views(p: case.Params) -> Dict[str, Callable[[str], None]]:
                                                "Assembly", out),
         # Cable axis: bore, open-top slot, nozzle ridges, bay, stop nubs
         "section_cable_axis": lambda out: render_section(
-            cable_layers, "y", p.cable_y, "Cable axis: bore, lid tongue, nozzle (base half + cap), cable", out),
+            cable_layers, "y", p.cable_y, "Cable axis: bore and nozzle split at the lid seam (base half + lid half), cable", out),
         "section_nozzle_end": lambda out: render_section(
-            cable_layers, "x", p.out_x1 + p.nozzle_collar_l / 2, "Nozzle collar: base half + cap around the cable", out),
+            cable_layers, "x", p.out_x1 + p.nozzle_collar_l / 2, "Nozzle collar: base half + lid half around the cable", out),
         "cable_end_iso": lambda out: render_iso(
-            [Layer("base", base), Layer("lid", lid, 0.5)] + ([Layer("mount", cap)] if cap is not None else []),
-            "Cable end: lid tongue in the end-wall slot, cap on the nozzle", out, elev=30, azim=-35),
+            [Layer("base", base), Layer("lid", lid, 0.5)],
+            "Cable end: nozzle split at the lid seam, half on the base, half on the lid", out, elev=30, azim=-35),
         **closure_views,
         "size_mockup_iso": lambda out: render_iso(
             [Layer("mount", case.build_size_mockup(p).val())],
