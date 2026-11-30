@@ -72,7 +72,14 @@ class KitParams:
     rail_base_w: float = 8.0         # width at the plate face (Z)
     rail_h: float = 3.0              # height off the plate face (Y)
     rail_flank_deg: float = 45.0     # flank angle from the plate face; 45 prints support-free
-    rail_clear: float = 0.2          # slot clearance per side
+    # Slot clearance per side. 0.2 jammed part-way on (PC-GF test print, Charles 2026-11-30): the
+    # rail's 45 deg flanks overhang as printed (plate back down) and the wedge's bed-side mouth
+    # carries the first layer's squish. stl/kit_rail_coupon_* tries this value and one either side.
+    rail_clear: float = 0.35
+    rail_lead_in: float = 0.8        # 45 deg flare at both slot mouths; doubles as elephant's-foot relief
+    rail_tip: float = 1.5            # taper at the rail's -X (entry) end
+    rail_coupon_step: float = 0.1    # fit coupon slots at rail_clear - step, rail_clear, + step (1, 2, 3 notches)
+    rail_coupon_l: float = 20.0      # coupon rail length
     stop_l: float = 3.0              # end stop length at the rail's +X end
     # Square key between wedge and cradle
     key_w: float = 10.0
@@ -268,15 +275,80 @@ class Kit:
         return best
 
     # ---------- plate ----------
-    def rail(self, grow: float = 0.0, x0=None, x1=None) -> cq.Workplane:
-        """Dovetail rail (world), optionally grown by `grow` all round (for the slot)."""
+    def rail_profile(self, grow: float = 0.0) -> List[Tuple[float, float]]:
+        """
+        Dovetail cross-section (y, z), offset by `grow` perpendicular to every face (negative shrinks
+        it). The flanks move sideways by grow / sin(flank angle): shifting them by `grow` itself (as
+        before 2026-11-30) left only grow * sin 45 = 0.14 mm of real gap at a nominal 0.2.
+        """
+        kp, mp = self.kp, self.mp
+        y0, y1 = mp.plate_t - 1.0, mp.plate_t + kp.rail_h + grow   # 1 mm into the plate: no stray faces
+        th = math.radians(kp.rail_flank_deg)
+        half = lambda y: kp.rail_base_w / 2 + (y - mp.plate_t) / math.tan(th) + grow / math.sin(th)
+        c = self.rail_c
+        return [(y0, c - half(y0)), (y1, c - half(y1)), (y1, c + half(y1)), (y0, c + half(y0))]
+
+    def _profile_hull(self, ends: List[Tuple[float, float]]) -> cq.Workplane:
+        """Convex hull of rail profiles: [(x, grow), ...] -> a tapered prism along X (the profile is convex)."""
+        pts = [cq.Vector(x, y, z) for x, grow in ends for y, z in self.rail_profile(grow)]
+        return cq.Workplane().add(_convex_hull(pts))
+
+    def rail(self, grow: float = 0.0, x0=None, x1=None, tip: float = 0.0) -> cq.Workplane:
+        """
+        Dovetail rail (world), optionally grown by `grow` all round (for the slot). `tip` > 0 tapers
+        the -X (entry) end over that length, shrinking the profile by `tip`, so the wedge's slot
+        finds the rail without catching an edge.
+        """
         kp, mp = self.kp, self.mp
         x0 = self.g.plate_x0 + mp.plate_r if x0 is None else x0
         x1 = self.g.plate_x1 - mp.plate_r - kp.stop_l if x1 is None else x1
-        y0, y1 = mp.plate_t - 1.0, mp.plate_t + kp.rail_h + grow   # 1 mm into the plate: no stray faces
-        hb, ht = kp.rail_base_w / 2 + grow, self.rail_top_w / 2 + grow
-        c = self.rail_c
-        return fm._prism_x([(y0, c - hb), (y1, c - ht), (y1, c + ht), (y0, c + hb)], x0, x1)
+        if tip <= 0:
+            return fm._prism_x(self.rail_profile(grow), x0, x1)
+        body = fm._prism_x(self.rail_profile(grow), x0 + tip - 0.01, x1)
+        return body.union(self._profile_hull([(x0, grow - tip), (x0 + tip, grow)]))
+
+    def slot(self, clear: float = None) -> cq.Workplane:
+        """
+        The wedge's dovetail slot: the rail grown by `clear` (default rail_clear) all through,
+        flared by rail_lead_in at both mouths (x = +/- wedge half-width). The flare is also the
+        elephant's-foot relief: the wedge prints on its -X face, so one mouth is on the bed.
+        """
+        kp, w = self.kp, self.wedge_hw
+        clear = kp.rail_clear if clear is None else clear
+        li = kp.rail_lead_in
+        slot = fm._prism_x(self.rail_profile(clear), -50, 50)
+        for side in (-1, 1):
+            face = side * w
+            slot = slot.union(self._profile_hull([(face + side * 1.0, clear + li + 1.0), (face - side * li, clear)]))
+        return slot
+
+    def rail_coupon_clears(self) -> Tuple[float, ...]:
+        """Clearances the fit coupon tries: the design value and one step either side."""
+        kp = self.kp
+        return (kp.rail_clear - kp.rail_coupon_step, kp.rail_clear, kp.rail_clear + kp.rail_coupon_step)
+
+    def build_rail_coupon(self) -> Tuple[cq.Workplane, Dict[float, cq.Workplane]]:
+        """
+        Fit coupon for the plate rail (issue #12): a short length of plate + rail (tapered entry,
+        printed back down like the plate) and one slot block per clearance in rail_coupon_clears()
+        (printed on its -X face like the wedge, mouths flared the same), marked with 1, 2, 3
+        notches on the +Y face in that order. Print, try each, and set rail_clear to the one that
+        slides on by hand without rocking.
+        """
+        kp, mp = self.kp, self.mp
+        L, w = kp.rail_coupon_l, self.wedge_hw
+        plate = _box(0, L, 0, mp.plate_t, 0, mp.plate_h).union(self.rail(x0=0, x1=L, tip=kp.rail_tip))
+        za0 = self.rail_c - self.rail_top_w / 2 - 2.0
+        za1 = self.rail_c + self.rail_top_w / 2 + 2.0
+        blocks = {}
+        for n, clear in enumerate(self.rail_coupon_clears(), start=1):
+            y_car = mp.plate_t + kp.rail_h + clear + kp.carrier_wall
+            block = _box(-w, w, mp.plate_t, y_car, za0, za1).cut(self.slot(clear))
+            for i in range(n):
+                xn = -w + 2.0 + 1.6 * i
+                block = block.cut(_box(xn, xn + 0.8, y_car - 0.6, y_car + 0.1, za1 - 3.0, za1 + 0.1))
+            blocks[clear] = _clean(block)
+        return plate, blocks
 
     def build_plate(self) -> cq.Workplane:
         kp, mp = self.kp, self.mp
@@ -284,7 +356,7 @@ class Kit:
         stop_x0 = self.g.plate_x1 - mp.plate_r - kp.stop_l
         stop = _box(stop_x0, stop_x0 + kp.stop_l, mp.plate_t - 1.0, mp.plate_t + kp.rail_h,
                     self.rail_c - self.rail_top_w / 2, self.rail_c + self.rail_top_w / 2)
-        return plate.union(self.rail()).union(stop)
+        return plate.union(self.rail(tip=kp.rail_tip)).union(stop)
 
     def g_plate_body(self) -> cq.Workplane:
         """Plate slab with countersunk M3 holes (from u1_front_mount, no hinge)."""
@@ -444,7 +516,7 @@ class Kit:
             key = key.cut(pb)
         wedge = body.union(key)
         # Dovetail slot through the wedge along X
-        wedge = wedge.cut(self.rail(grow=kp.rail_clear, x0=-50, x1=50))
+        wedge = wedge.cut(self.slot())
         return self._label_wedge(wedge, angle, w)
 
     def detent_layout(self) -> Dict[str, float]:
@@ -488,7 +560,7 @@ class Kit:
                                    fb, fb + 10))
         body = hull.union(self.posed(tongue, angle)).cut(self.posed(free, angle))
         body = body.union(self.posed(finger.union(bump), angle))
-        body = body.cut(self.rail(grow=kp.rail_clear, x0=-50, x1=50))
+        body = body.cut(self.slot())
         return _clean(body.union(self.posed(pointer, angle)))
 
     def _label_wedge(self, wedge: cq.Workplane, angle: float, w: float) -> cq.Workplane:
@@ -677,6 +749,54 @@ class Kit:
         return w.translate((0, 0, -self.g.floor_bot))
 
 
+def _min_dist(a: cq.Workplane, b: cq.Workplane) -> float:
+    """Exact minimum distance between two shapes (0 if they touch or overlap)."""
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    d = BRepExtrema_DistShapeShape(a.val().wrapped, b.val().wrapped)
+    d.Perform()
+    if not d.IsDone():
+        raise RuntimeError("distance computation failed")
+    return d.Value()
+
+
+def check_rail_fit(kit: Kit, slotted: cq.Workplane, clear: float, what: str) -> None:
+    """
+    The rail sits in `slotted` with at least `clear` all round, everywhere along the slot (the
+    flared mouths only add room), and the tapered entry stays inside the slot's profile. Built
+    from rail_profile() on both sides, so this proves the slot and rail agree with each other and
+    with `clear`; it cannot catch a print that comes out oversize (that is the coupon's job).
+    """
+    w = kit.wedge_hw
+    rail = kit.rail(x0=-w - 2.0, x1=w + 2.0)
+    gap = _min_dist(rail, slotted)
+    log.debug("Rail fit, %s: min gap %.3f mm (want %.3f)", what, gap, clear)
+    if gap < clear - 1e-3:
+        raise RuntimeError(f"{what}: rail-to-slot gap {gap:.3f} mm is under the {clear:.2f} mm clearance")
+    if kit.kp.rail_tip >= kit.kp.rail_h:
+        raise ValueError(f"rail_tip {kit.kp.rail_tip} would taper the rail away entirely (rail_h {kit.kp.rail_h})")
+
+
+def rail_coupon_files(kit: Kit) -> Dict[str, cq.Workplane]:
+    """Checked, print-oriented rail fit coupon (issue #12): {file name: shape}."""
+    kp = kit.kp
+    rail_piece, blocks = kit.build_rail_coupon()
+    files = {"kit_rail_coupon_plate.stl": Kit.print_back_down(rail_piece, 0.0)}
+    for n, (clear, block) in enumerate(blocks.items(), start=1):
+        if len(block.solids().vals()) != 1 or not block.val().isValid():
+            raise RuntimeError(f"rail coupon block {clear:.2f} is not a single valid solid")
+        check_rail_fit(kit, block, clear, f"rail coupon {clear:.2f}")
+        files[f"kit_rail_coupon_slot_{clear:.2f}_{n}notch.stl"] = kit.print_wedge(block)
+    for name, shape in files.items():
+        if abs(_exact_zmin(shape)) > 1e-3:
+            raise RuntimeError(f"{name} is not on the bed")
+        area = fm.overhang_area(shape)
+        log.debug("Overhang %s: %.1f mm^2", name, area)
+        if area > kp.max_overhang_area:
+            raise RuntimeError(f"{name}: {area:.0f} mm^2 of >45 deg overhang")
+    log.info("Rail coupon: slots at %s mm, each checked against the rail", ", ".join(f"{c:.2f}" for c in blocks))
+    return files
+
+
 def check_pose(kit: Kit, a: float, wedge: cq.Workplane, plate: cq.Workplane,
                held: List[Tuple[str, cq.Workplane]],
                envelopes: List[Tuple[str, cq.Workplane]] = ()) -> None:
@@ -723,6 +843,7 @@ def check_pose(kit: Kit, a: float, wedge: cq.Workplane, plate: cq.Workplane,
         uncovered = 0.0
     if uncovered > 0.01 * _vol(rail_env):
         raise RuntimeError(f"{a:.0f} deg wedge does not surround the rail")
+    check_rail_fit(kit, wedge, kp.rail_clear, f"{a:.0f} deg wedge")
 
 
 def self_check(kit: Kit, wedges: Dict[float, cq.Workplane], placements: Dict[float, float],
@@ -1083,6 +1204,7 @@ def main() -> None:
              "kit_cradle_universal.stl": kit.print_cradle(cradle)}
     for a, w in wedges.items():
         files[f"kit_wedge_{a:.0f}deg_{tag}.stl"] = kit.print_wedge(w)
+    files.update(rail_coupon_files(kit))
     for name, shape in files.items():
         path = os.path.join(args.out, name)
         cq.exporters.export(shape, path, tolerance=0.02, angularTolerance=0.1)
