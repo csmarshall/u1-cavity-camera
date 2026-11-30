@@ -61,7 +61,9 @@ class Params:
 
     # --- Board (ASSUMED - verify with calipers) ---
     pcb_t: float = 1.0           # bare PCB thickness
-    lens_x: float = 0.0          # lens centre offset from board centre along X
+    # Lens position along the board: Charles's caliper, 2026-11-30: 27.90 mm from the board's tab end
+    # (-X; the connector is at +X, the cable end) to the near edge of the module block
+    lens_block_from_tab: float = 27.90
     lens_y: float = 0.0          # lens centre offset from board centre along Y
     # Camera module on the board, measured by Charles (2026-11-30, "roughly"): a square block with a
     # round lens barrel centred on top (the barrel likely rides on the autofocus mover)
@@ -111,7 +113,7 @@ class Params:
 
     # --- Fit ---
     fit: float = 0.3             # clearance per side around the PCB
-    back_gap: float = 2.5        # space under PCB for solder joints / back-side parts / wires
+    back_gap: float = 1.0        # space under PCB: the back is flat in Charles's photos (was 2.5), solder bumps only
     front_gap: float = 0.4       # air between lens top and lid underside
 
     # --- Shell ---
@@ -197,8 +199,12 @@ class Params:
     # tpu_pad_h (the rigid ledge would touch it).
     tpu_pad_h: float = 3.0       # rigid ledge stops this far above the board top
     tpu_preload: float = 0.3     # pad reaches this far past the board top (compression)
-    tpu_key_w: float = 1.0       # key from the pad up into a slot in the ledge
+    tpu_key_w: float = 0.8       # dovetail key from the pad up into the ledge: width at the ledge tip
+    tpu_key_w_in: float = 1.2    # ... widening to this inside the ledge, so the TPU cannot pull out
     tpu_key_h: float = 1.0
+    # The board's connector (white 4-pin, top side, at the cable end): the pads stop short of it.
+    # Photo estimate of the plug body along the board, ASSUMED until measured.
+    connector_l: float = 6.0
 
     # --- Labels, engraved inside both parts (Charles, 2026-11-30) ---
     # So whoever has the case knows which camera goes in it, and which part is which: the model
@@ -241,6 +247,11 @@ class Params:
     stream_aspect_h: float = 9.0
 
     # --- Derived geometry ---
+    @property
+    def lens_x(self):
+        """Lens centre along X from the board centre: from the measured tab-end distance (tab end at -X)."""
+        return -self.pcb_l / 2 + self.lens_block_from_tab + self.lens_block / 2
+
     @property
     def bay(self):
         if self.cable_exit == "end":
@@ -403,7 +414,7 @@ class Params:
         """[(x0, x1), ...] of the hold-down ledge runs: the board pocket less the lens block."""
         lens0 = self.lens_x - self.lens_block / 2 - self.ledge_lens_clear
         lens1 = self.lens_x + self.lens_block / 2 + self.ledge_lens_clear
-        x0, x1 = self.cav_x0 + self.ledge_end_clear, self.cav_l / 2 - self.ledge_end_clear
+        x0, x1 = self.cav_x0 + self.ledge_end_clear, self.pcb_l / 2 - self.connector_l
         return [r for r in ((x0, lens0), (lens1, x1)) if r[1] - r[0] > 1.0]
 
     def hooks(self):
@@ -913,6 +924,13 @@ def _ledge_band(p: Params, side: int):
     return y_wall, y_wall - side * (p.ledge_w + p.ledge_gusset)
 
 
+def _tpu_key(p: Params, yc: float, x0: float, x1: float, z_pad: float) -> cq.Workplane:
+    """Dovetail key along X: tpu_key_w wide at the ledge tip (z_pad), tpu_key_w_in at tpu_key_h inside."""
+    a, b = p.tpu_key_w / 2, p.tpu_key_w_in / 2
+    prof = [(yc - a, z_pad - 0.01), (yc + a, z_pad - 0.01), (yc + b, z_pad + p.tpu_key_h), (yc - b, z_pad + p.tpu_key_h)]
+    return cq.Workplane("YZ", origin=(x0, 0, 0)).polyline(prof).close().extrude(x1 - x0)
+
+
 def build_ledges(p: Params) -> cq.Workplane:
     """
     Rigid hold-down ledges hanging from the lid along both long cavity walls, ledge_gap off the wall,
@@ -926,7 +944,7 @@ def build_ledges(p: Params) -> cq.Workplane:
         yc = (y_wall + y_in) / 2
         for x0, x1 in p.ledge_xs:
             run = _box(x0, x1, y_wall, y_in, z_pad, z0 + 0.01)
-            run = run.cut(_box(x0 - 1, x1 + 1, yc - p.tpu_key_w / 2, yc + p.tpu_key_w / 2, z_pad - 0.01, z_pad + p.tpu_key_h))
+            run = run.cut(_tpu_key(p, yc, x0 - 1, x1 + 1, z_pad))
             out = run if out is None else out.union(run)
     log.debug("Ledges: rigid %.2f mm, %.1f mm thick, stop %.1f mm above the board; runs %s", z0 - z_pad,
               p.ledge_w + p.ledge_gusset, p.tpu_pad_h, p.ledge_xs)
@@ -945,8 +963,7 @@ def build_tpu_pads(p: Params) -> cq.Workplane:
         y_wall, y_in = _ledge_band(p, side)
         yc = (y_wall + y_in) / 2
         for x0, x1 in p.ledge_xs:
-            pad = _box(x0, x1, y_wall, y_in, z_bot, z_pad).union(
-                _box(x0, x1, yc - p.tpu_key_w / 2, yc + p.tpu_key_w / 2, z_pad - 0.01, z_pad + p.tpu_key_h))
+            pad = _box(x0, x1, y_wall, y_in, z_bot, z_pad).union(_tpu_key(p, yc, x0, x1, z_pad))
             out = pad if out is None else out.union(pad)
     return out
 

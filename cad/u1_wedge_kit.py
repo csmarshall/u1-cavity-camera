@@ -1012,7 +1012,7 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
              # TPU pads in the lid's own print frame: load both STLs as one object, TPU on this part
              f"pose_lid_{vtag}{ptag}_tpu.stl": case.print_lid(p, pads)}
     # The viewer's "Case only" view shows the final too (assembled, case frame)
-    view_files = {"view_base.stl": body, "view_lid.stl": lid.union(pads), "view_module.stl": case.mock_module(p),
+    view_files = {"view_base.stl": body, "view_lid.stl": lid, "view_tpu.stl": pads, "view_module.stl": case.mock_module(p),
                   "view_protector.stl": case.mock_protector(p)}
     # Every printed body lands in print orientation, on the bed (the lid was once exported as
     # assembled). The TPU pads are a second part of the lid object: they ride on its ledges, so they
@@ -1028,6 +1028,11 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     if _exact_zmin(pads_p) <= 1e-3 or gap > 1e-3:
         raise RuntimeError(f"TPU pads are not seated on the lid in the print frame (gap {gap:.3f} mm)")
     paths = []
+    # The lid as one two-material object for Orca: PC-GF lid on extruder 1, TPU pads on extruder 2
+    import multipart_3mf
+    threemf = os.path.join(out, f"pose_lid_{vtag}{ptag}.3mf")
+    multipart_3mf.write(threemf, f"lid {vtag}{ptag}", [("lid (PC-GF)", lid_p, 1), ("hold-down pads (TPU)", pads_p, 2)])
+    paths.append(threemf)
     for name, shape in {**files, **view_files}.items():
         path = os.path.join(out, name)
         # Print files fine; viewer meshes coarser (the engraved labels are dense and the page has a size limit)

@@ -54,11 +54,12 @@ def main() -> None:
     if not os.path.exists(base_stl):
         base_stl = os.path.join(args.stl_dir, "elp_16mp_base.stl")
     log.info("Viewer base mesh: %s", base_stl)
-    data = 'const DATA={base:"%s",lid:"%s",mod:"%s",cov:"%s"};' % (
+    data = 'const DATA={base:"%s",lid:"%s",mod:"%s",cov:"%s",tpu:"%s"};' % (
         b64(base_stl),
         b64(os.path.join(args.stl_dir, "view_lid.stl")),
         b64(os.path.join(args.stl_dir, "view_module.stl")),
-        b64(os.path.join(args.stl_dir, "view_protector.stl")))
+        b64(os.path.join(args.stl_dir, "view_protector.stl")),
+        b64(os.path.join(args.stl_dir, "view_tpu.stl")))
     html, n = re.subn(r"const DATA=\{.*?\};", lambda _: data, html, count=1, flags=re.S)
     if n != 1:
         raise SystemExit("DATA block not found in viewer; refusing to write")
