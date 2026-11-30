@@ -1014,11 +1014,19 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     # The viewer's "Case only" view shows the final too (assembled, case frame)
     view_files = {"view_base.stl": body, "view_lid.stl": lid.union(pads), "view_module.stl": case.mock_module(p),
                   "view_protector.stl": case.mock_protector(p)}
-    # Every file lands in print orientation, on the bed (the lid was once exported as assembled)
+    # Every printed body lands in print orientation, on the bed (the lid was once exported as
+    # assembled). The TPU pads are a second part of the lid object: they ride on its ledges, so they
+    # must sit above the bed, touching the lid's slots and not floating
     for name, shape in files.items():
+        if name.endswith("_tpu.stl"):
+            continue
         zmin = _exact_zmin(shape)
         if abs(zmin) > 1e-3:
             raise RuntimeError(f"{name} is not on the bed (zmin {zmin:.3f})")
+    lid_p, pads_p = case.print_lid(p, lid), case.print_lid(p, pads)
+    gap = _min_dist(lid_p, pads_p)
+    if _exact_zmin(pads_p) <= 1e-3 or gap > 1e-3:
+        raise RuntimeError(f"TPU pads are not seated on the lid in the print frame (gap {gap:.3f} mm)")
     paths = []
     for name, shape in {**files, **view_files}.items():
         path = os.path.join(out, name)
