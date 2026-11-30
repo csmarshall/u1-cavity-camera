@@ -1014,7 +1014,9 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     paths = []
     for name, shape in {**files, **view_files}.items():
         path = os.path.join(out, name)
-        cq.exporters.export(shape, path, tolerance=0.02, angularTolerance=0.1)
+        # Print files fine; viewer meshes coarser (the engraved labels are dense and the page has a size limit)
+        tol = (0.02, 0.1) if name in files else (0.05, 0.3)
+        cq.exporters.export(shape, path, tolerance=tol[0], angularTolerance=tol[1])
         log.info("Wrote %s", path)
         paths.append(path)
     return paths
@@ -1352,6 +1354,20 @@ def write_viewer(kit: Kit, by_drop, plate, cradle, out: str) -> None:
     per angle, and one config per angle x case variant x way round. Each config
     carries the case->world matrix M0 at its angle (no tilt slider: fixed).
     """
+    g = kit.g
+    # Display meshes only: the kit and explorer views show the case from outside, so they skip the
+    # engraved labels inside it (dense text meshes would push the page past its size limit)
+    print_variants, print_cradle_variants = kit.variants, kit.cradle_variants
+    kit.variants = {k: replace(v, model_label=()) for k, v in print_variants.items()}
+    kit.cradle_variants = {k: replace(v, model_label=()) for k, v in print_cradle_variants.items()}
+    try:
+        _write_viewer(kit, by_drop, plate, cradle, out)
+    finally:
+        kit.variants, kit.cradle_variants = print_variants, print_cradle_variants
+
+
+def _write_viewer(kit: Kit, by_drop, plate, cradle, out: str) -> None:
+    """write_viewer's body, run with label-free display variants."""
     g = kit.g
     files = {"plate": plate, "cradle": cradle}
     for vname, v in kit.cradle_variants.items():       # shown in the cradle: the plain lid (see Kit.__init__)
