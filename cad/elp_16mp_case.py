@@ -177,12 +177,19 @@ class Params:
     ledge_end_clear: float = 0.5    # gap between the ledge ends and the cavity ends
     ledge_preload: float = 0.1   # ledges stop this far short of the PCB (print tolerance)
 
-    # --- Model label, engraved into the lid underside between the ledges (Charles, 2026-11-30) ---
-    # So whoever has the case knows which camera goes in it. The underside faces up as the lid
-    # prints, so the engraving is a clean top surface. One line each side of the lens ring.
+    # --- Labels, engraved inside both parts (Charles, 2026-11-30) ---
+    # So whoever has the case knows which camera goes in it, and which part is which: the model
+    # on two rows on one side, the part name (TOP / CASE) on the other. Lid: its underside between
+    # the ledges (faces up as printed: a clean top surface). Case: the floor under the board (faces
+    # down as printed: the letters are stroke-wide bridges).
     model_label: tuple = ("ELP-USB16MP02", "-AF100 IMX298")
-    label_h: float = 2.2         # letter height
-    label_depth: float = 0.4     # engraving depth into the lid
+    lid_tag: str = "TOP"
+    case_tag: str = "CASE"
+    label_h: float = 1.8         # model rows, letter height
+    label_gap: float = 0.5       # between the two model rows
+    tag_h_max: float = 4.0       # part name letter height, if the band allows
+    label_margin: float = 0.5    # clear of the band's edges (ledges, rails)
+    label_depth: float = 0.4     # engraving depth
 
     # --- Snap test coupon ---
     # The hooks flex across FDM layer lines (lid prints face down, arms stand
@@ -517,11 +524,12 @@ def validate(p: Params) -> None:
     if not p.ledge_xs:
         raise ValueError("no room for the lid's hold-down ledges beside the lens block")
     if p.model_label:
-        band = 2 * (p.cav_w / 2 - p.ledge_gap - p.ledge_w - p.ledge_gusset) - 2 * 0.5
-        if p.label_h > band:
-            raise ValueError(f"model label {p.label_h} mm tall does not fit the {band:.1f} mm band between the ledges")
-        if p.lid_t - p.label_depth < 0.8:
-            raise ValueError("model label engraving leaves under 0.8 mm of lid")
+        for part in ("lid", "case"):
+            _, half, _, _ = label_zone(p, part)
+            if 2 * p.label_h + p.label_gap > 2 * half:
+                raise ValueError(f"two {p.label_h} mm model rows do not fit the {2 * half:.1f} mm band in the {part}")
+        if p.lid_t - p.label_depth < 0.8 or p.floor - p.label_depth < 0.8:
+            raise ValueError("label engraving leaves under 0.8 mm of lid or floor")
     if p.cav_w / 2 - p.ledge_gap - p.ledge_w - p.ledge_gusset < p.lens_block / 2 and \
             any(x0 < p.lens_x + p.lens_block / 2 and x1 > p.lens_x - p.lens_block / 2 for x0, x1 in p.ledge_xs):
         raise ValueError("hold-down ledge overlaps the lens block")
@@ -642,6 +650,9 @@ def build_base(p: Params) -> cq.Workplane:
     braces = build_head_braces(p)
     if braces is not None:
         base = base.union(braces)
+    label = build_label(p, "case")
+    if label is not None:
+        base = base.cut(label)
 
     if p.closure == "screw":
         _, z_top = p.nut_z
@@ -726,10 +737,72 @@ def build_lid(p: Params) -> cq.Workplane:
         lid = lid.cut(_cable_bore(p, -(p.exit_wall + 0.1), p.cable_w / 2))
 
     lid = lid.union(build_ledges(p))
-    label = build_model_label(p)
+    label = build_label(p, "lid")
     if label is not None:
         lid = lid.cut(label)
     return lid
+
+
+def label_zone(p: Params, part: str):
+    """
+    Where a part's label goes: ([model run, tag run] as (x0, x1), half-width of the band across Y,
+    the engraved face's z, and the face's outward normal z). Lid: the underside between the
+    ledges, one run each side of the lens. Case: the floor top between the rails, split in two.
+    """
+    if part == "lid":
+        half = p.cav_w / 2 - p.ledge_gap - p.ledge_w - p.ledge_gusset - p.label_margin
+        return model_label_runs(p), half, p.base_h, -1
+    half = p.cav_w / 2 - p.rail_w - p.label_margin
+    x0, x1 = p.cav_x0 + 1.0, p.cav_l / 2 - 1.0
+    mid = (x0 + x1) / 2
+    return [(x0, mid - 0.5), (mid + 0.5, x1)], half, p.floor, 1
+
+
+def build_label(p: Params, part: str):
+    """
+    A part's label, engraved label_depth into the face label_zone() names: the model on two rows
+    centred in the first run, the part name (lid_tag / case_tag) as large as the band allows in
+    the second, reading the right way round from inside the case. None when there is no label.
+    """
+    if not p.model_label:
+        return None
+    runs, half, z, nz = label_zone(p, part)
+    tag = p.lid_tag if part == "lid" else p.case_tag
+    up = (0, -1, 0) if nz < 0 else (0, 1, 0)          # the face's plane 'up', in world Y
+    out = None
+
+    def text(xc, dy, line, h):
+        plane = cq.Plane(origin=(xc, p.lens_y + up[1] * dy, z - nz * 0.01), xDir=(1, 0, 0), normal=(0, 0, nz))
+        return cq.Workplane(plane).text(line, h, -(p.label_depth + 0.01), kind="bold",
+                                        halign="center", valign="center", combine=False, clean=False)
+    (m0, m1), (t0, t1) = runs
+    row = (p.label_h + p.label_gap) / 2
+    for dy, line in zip((row, -row), p.model_label):
+        t = text((m0 + m1) / 2, dy, line, p.label_h)
+        out = t if out is None else out.union(t)
+    out = out.union(text((t0 + t1) / 2, 0.0, tag, min(p.tag_h_max, 2 * half)))
+    return out
+
+
+def check_label(p: Params, part: str, shape: cq.Workplane) -> None:
+    """The part's label lies inside its runs and band, and really cuts the part."""
+    label = build_label(p, part)
+    if label is None:
+        return
+    runs, half, z, nz = label_zone(p, part)
+    x_lo, x_hi = min(r[0] for r in runs), max(r[1] for r in runs)
+    b = label.val().BoundingBox() if len(label.solids().vals()) == 1 else \
+        cq.Workplane().add(cq.Compound.makeCompound(label.solids().vals())).val().BoundingBox()
+    if b.xmin < x_lo - 1e-6 or b.xmax > x_hi + 1e-6 or max(abs(b.ymin - p.lens_y), abs(b.ymax - p.lens_y)) > half + 1e-6:
+        raise RuntimeError(f"{part} label runs outside its band (x {b.xmin:.1f}..{b.xmax:.1f} vs {x_lo:.1f}..{x_hi:.1f}, "
+                           f"y half {max(abs(b.ymin), abs(b.ymax)):.2f} vs {half:.2f})")
+    for sol in label.solids().vals():
+        sb = sol.BoundingBox()
+        inside = [r for r in runs if sb.xmin >= r[0] - 1e-6 and sb.xmax <= r[1] + 1e-6]
+        if not inside:
+            raise RuntimeError(f"{part} label glyph at x {sb.xmin:.1f}..{sb.xmax:.1f} straddles the gap between runs")
+    if sum(s_.Volume() for s_ in label.intersect(shape).solids().vals()) > 1e-6:
+        raise RuntimeError(f"{part} label was not cut out of the {part}")
 
 
 def model_label_runs(p: Params) -> list:
@@ -742,23 +815,6 @@ def model_label_runs(p: Params) -> list:
         else:
             runs.append((max(x0, p.lens_x + keep), x1))
     return runs
-
-
-def build_model_label(p: Params):
-    """
-    The camera model engraved label_depth into the lid underside, one line per run, centred, reading
-    the right way round from inside (looking at the underside). None when there is no label.
-    """
-    if not p.model_label:
-        return None
-    out = None
-    plane_z = p.base_h - 0.01
-    for (x0, x1), line in zip(model_label_runs(p), p.model_label):
-        plane = cq.Plane(origin=((x0 + x1) / 2, p.lens_y, plane_z), xDir=(1, 0, 0), normal=(0, 0, -1))
-        txt = cq.Workplane(plane).text(line, p.label_h, -(p.label_depth + 0.01), kind="bold",
-                                       halign="center", valign="center", combine=False, clean=False)
-        out = txt if out is None else out.union(txt)
-    return out
 
 
 def build_ring_head(p: Params, z0: float, z1: float) -> cq.Workplane:
@@ -973,18 +1029,8 @@ def self_check(p: Params, base: cq.Workplane, lid: cq.Workplane) -> None:
             checks.update({f"screw {i} vs base": shank.intersect(base), f"screw {i} vs lid": shank.intersect(lid),
                            f"nut {i} vs base": nut.intersect(base), f"nut {i} vs lid": nut.intersect(lid)})
     if p.model_label:
-        # Each label line lies inside its run and between the ledges, and the engraving is really in the lid
-        band = p.cav_w / 2 - p.ledge_gap - p.ledge_w - p.ledge_gusset
-        label = build_model_label(p)
-        for sol, (x0, x1) in zip(sorted(label.solids().vals(), key=lambda v: v.BoundingBox().xmin)[:1] +
-                                 sorted(label.solids().vals(), key=lambda v: -v.BoundingBox().xmax)[:1],
-                                 [model_label_runs(p)[0], model_label_runs(p)[-1]]):
-            b = sol.BoundingBox()
-            if b.xmin < x0 - 1e-6 or b.xmax > x1 + 1e-6 or max(abs(b.ymin - p.lens_y), abs(b.ymax - p.lens_y)) > band:
-                raise RuntimeError(f"model label runs outside its band (x {b.xmin:.1f}..{b.xmax:.1f}, run {x0:.1f}..{x1:.1f})")
-        cut = sum(s_.Volume() for s_ in label.intersect(_box(p.out_x0, p.out_x1, -p.out_w, p.out_w, p.base_h, p.base_h + p.lid_t)).solids().vals())
-        if cut <= 0:
-            raise RuntimeError("model label does not cut the lid")
+        check_label(p, "lid", lid)
+        check_label(p, "case", base)
     if p.lens_ring:
         # A typical protector seats on the ring with its skirt in the groove, touching nothing else
         checks["protector vs lid"] = mock_protector(p).intersect(lid)

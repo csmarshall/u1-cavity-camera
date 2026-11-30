@@ -507,8 +507,8 @@ class Kit:
             wedge = self._slide_wedge_features(hull, angle)
             return self._label_wedge(wedge, angle, w)
         if self.half_w is not None:
-            # Built into the case back: the hull, the rail slot and the label, nothing else
-            return self._label_wedge(_clean(hull.cut(self.slot())), angle, w)
+            # Built into the case back: the hull and the rail slot, no angle label (Charles, 2026-11-30)
+            return _clean(hull.cut(self.slot()))
         # Key on face B, pilot hole into it (the cradle kit)
         kw = kp.key_w / 2
         key_local, pilots_local = None, []
