@@ -43,8 +43,8 @@ The predecessor was the ELP-USB8MP05AF-V62 (8 MP IMX179, 62.3 × 9 × 6 mm), dro
 | Param | Assumed | How to verify |
 |---|---|---|
 | `lens_x`, `lens_y` | 0, 0 (centred) | Calipers from one board end to the lens centre |
-| lens body | 8 × 8 mm square, in the mock only | Measure the VCM block |
-| `aperture_d` | 3.0 mm | Front element clear diameter |
+| lens body | MEASURED by Charles 2026-11-30 (roughly): 9 × 9 × 4 mm block + Ø5.5 × ~3 mm barrel on top; lens ~7 mm above the board (ELP's 5.5 mm total is not it) | Refine with calipers |
+| `aperture_d` | derived: barrel Ø5.5 less a 1 mm border (measured 1.5–2, 1 taken to be safe) = 3.5 mm | Front element clear diameter |
 | `pcb_t` | 1.0 mm | Calipers |
 | connector position | unknown; the cable bay assumes the plug ends within 4 mm of the board end | Which end, which face, how far the plug overhangs |
 | `cable_w` | 3.6 mm | Cable OD + 0.3 |

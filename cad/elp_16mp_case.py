@@ -45,19 +45,27 @@ class Params:
     # --- Board (published) ---
     pcb_l: float = 62.3          # board length
     pcb_w: float = 9.0           # board width
-    stack_h: float = 5.5         # total module thickness incl. lens
+    # (ELP publishes 5.5 mm total thickness; Charles's measurement of the real module, 2026-11-30,
+    # puts the lens about 7 mm above the board, so the stack below is built from his numbers.)
 
     # --- Board (ASSUMED - verify with calipers) ---
     pcb_t: float = 1.0           # bare PCB thickness
     lens_x: float = 0.0          # lens centre offset from board centre along X
     lens_y: float = 0.0          # lens centre offset from board centre along Y
-    lens_block: float = 8.0      # ASSUMED square AF lens block on the board (mock, and the hold-down ledge gap)
+    # Camera module on the board, measured by Charles (2026-11-30, "roughly"): a square block with a
+    # round lens barrel centred on top (the barrel likely rides on the autofocus mover)
+    lens_block: float = 9.0      # block width and length
+    lens_block_h: float = 4.0    # block height above the board
+    lens_barrel_d: float = 5.5   # barrel diameter
+    lens_barrel_h: float = 3.0   # barrel height above the block ("almost 3")
 
     # --- Optics (HFOV published, rest assumed) ---
     hfov_deg: float = 97.0       # published horizontal FOV
     aspect_w: float = 4.0        # sensor aspect 4656x3496 is 4:3
     aspect_h: float = 3.0
-    aperture_d: float = 3.0      # ASSUMED clear diameter of the lens front element
+    # Clear lens on top of the barrel: the barrel less its border ring. Charles measured the border
+    # at 1.5-2 mm and asked for 1 mm to be safe (2026-11-30): a bigger aperture only widens the window.
+    lens_border: float = 1.0
     window_margin: float = 0.6   # extra radius so the lid edge never vignettes
     # Lens cover: a round glass cover slip glued into a recess in the lid's
     # underside, 0.4 mm above the lens (front_gap), where the window opening is
@@ -258,7 +266,7 @@ class Params:
     def z_pcb_top(self): return self.z_pcb_bottom + self.pcb_t
 
     @property
-    def z_lens_top(self): return self.z_pcb_top + (self.stack_h - self.pcb_t)
+    def z_lens_top(self): return self.z_pcb_top + self.lens_block_h + self.lens_barrel_h
 
     @property
     def base_h(self): return self.z_lens_top + self.front_gap
@@ -390,6 +398,15 @@ class Params:
         tan_h = math.tan(math.radians(self.hfov_deg / 2))
         return self.hfov_deg, 2 * math.degrees(math.atan(tan_h * aspect_h / aspect_w))
 
+    @property
+    def aperture_d(self):
+        """Clear diameter of the lens front: the barrel less its border on each side."""
+        return self.lens_barrel_d - 2 * self.lens_border
+
+    def rays_d_at(self, height_above_lens: float) -> float:
+        """Diameter of the accepted ray bundle (diagonal FOV from the aperture) at a height above the lens."""
+        return 2 * (self.aperture_d / 2 + height_above_lens * self.tan_half_dfov)
+
     def window_d_at(self, height_above_lens: float) -> float:
         """Window diameter needed at a given height above the lens front."""
         return 2 * (self.aperture_d / 2 + height_above_lens * self.tan_half_dfov + self.window_margin)
@@ -510,8 +527,11 @@ def validate(p: Params) -> None:
         if p.lid_t - p.ring_groove_depth < p.ring_floor - 1e-6:
             raise ValueError(f"lid_t {p.lid_t} leaves under {p.ring_floor} mm over the {p.ring_groove_depth:.2f} mm protector groove")
         # Every accepted ray leaves the lid inside the protector's clear glass
-        if outer_d > p.ring_clear_d:
-            raise ValueError(f"lens window ({outer_d:.2f} mm at the lid top) is wider than the protector's clear glass "
+        # Every accepted ray passes the protector's clear glass, at the glass's top face
+        need = p.rays_d_at(p.front_gap + p.lid_t + p.protector_glass_t)
+        log.debug("Field of view at the protector glass top: %.2f mm across, clear glass %.2f (ASSUMED)", need, p.ring_clear_d)
+        if need > p.ring_clear_d:
+            raise ValueError(f"the field of view is {need:.2f} mm across at the protector glass, wider than its clear glass "
                              f"({p.ring_clear_d} mm)")
         for x, y in p.screw_pts:
             gap = math.hypot(x - p.lens_x, y - p.lens_y) - p.ring_head_r - p.screw_head_d / 2
@@ -859,11 +879,16 @@ def build_ledges(p: Params) -> cq.Workplane:
         y_wall = side * (p.cav_w / 2 - p.ledge_gap)
         y_tip = y_wall - side * p.ledge_w
         y_root = y_tip - side * p.ledge_gusset
-        prof = [(y_wall, z0 + 0.01), (y_wall, z_tip), (y_tip, z_tip), (y_tip, z0 - p.ledge_gusset), (y_root, z0 + 0.01)]
+        # Thick (ledge_w + ledge_gusset) from the lid down to the top of the module block, thin for the
+        # last stretch to the board. ASSUMED: nothing else on the board is taller than the block, so
+        # only the PCB's edge band sees the thin tip. As printed (lid face down) it narrows upward.
+        z_mid = min(p.z_pcb_top + p.lens_block_h + 0.2, z0 - p.ledge_gusset)
+        prof = [(y_wall, z0 + 0.01), (y_wall, z_tip), (y_tip, z_tip), (y_tip, z_mid), (y_root, z_mid), (y_root, z0 + 0.01)]
         for x0, x1 in p.ledge_xs:
             run = cq.Workplane("YZ", origin=(x0, 0, 0)).polyline(prof).close().extrude(x1 - x0)
             out = run if out is None else out.union(run)
-    log.debug("Ledges %.2f mm tall (gusset %.1f), runs %s", z0 - z_tip, p.ledge_gusset, p.ledge_xs)
+    log.debug("Ledges %.2f mm tall, %.1f mm thick down to z=%.2f then %.1f mm, runs %s", z0 - z_tip,
+              p.ledge_w + p.ledge_gusset, z_mid, p.ledge_w, p.ledge_xs)
     return out
 
 
@@ -992,11 +1017,13 @@ def mock_protector(p: Params) -> cq.Workplane:
 
 
 def mock_module(p: Params) -> cq.Workplane:
-    """Rough stand-in for the camera: PCB plus an assumed 8 mm square AF lens block."""
+    """Stand-in for the camera: the PCB, the square module block and the round lens barrel on top."""
     pcb = _box(-p.pcb_l / 2, p.pcb_l / 2, -p.pcb_w / 2, p.pcb_w / 2, p.z_pcb_bottom, p.z_pcb_top)
     hb = p.lens_block / 2
-    lens = _box(p.lens_x - hb, p.lens_x + hb, p.lens_y - hb, p.lens_y + hb, p.z_pcb_top, p.z_lens_top)
-    return pcb.union(lens)
+    block = _box(p.lens_x - hb, p.lens_x + hb, p.lens_y - hb, p.lens_y + hb, p.z_pcb_top, p.z_pcb_top + p.lens_block_h)
+    barrel = cq.Workplane().add(cq.Solid.makeCylinder(p.lens_barrel_d / 2, p.lens_barrel_h + 0.01,
+                                                      pnt=cq.Vector(p.lens_x, p.lens_y, p.z_pcb_top + p.lens_block_h - 0.01)))
+    return pcb.union(block).union(barrel)
 
 
 def self_check(p: Params, base: cq.Workplane, lid: cq.Workplane) -> None:
