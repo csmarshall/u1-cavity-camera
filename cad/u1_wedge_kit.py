@@ -211,6 +211,10 @@ class Kit:
             "side+Y": case.Params(cable_exit="side_end", cable_side=1),
             "side-Y": case.Params(cable_exit="side_end", cable_side=-1),
         }
+        # The cradle kit predates the lid's lens-protector ring (case.Params.lens_ring): its lips
+        # would run into the D21 head. The cradle was dropped for the cradle-free final, which is
+        # what carries the ring, so the kit's own checks use the plain lid.
+        self.cradle_variants = {k: replace(v, lens_ring=False) for k, v in self.variants.items()}
         # Universal cradle length: symmetric about the lens and inside every variant's ends
         half = min(min(-v.out_x0, v.out_x1) for v in self.variants.values())
         self.mp = fm.MountParams(orientation="portrait", mount_side="below", hinge_end=-1,
@@ -946,7 +950,7 @@ def self_check(kit: Kit, wedges: Dict[float, cq.Workplane], placements: Dict[flo
         if len(part.solids().vals()) != 1 or not part.val().isValid():
             raise RuntimeError(f"{name} is not a single valid solid")
     # Cradle holds every case variant both ways round
-    for vname, v in kit.variants.items():
+    for vname, v in kit.cradle_variants.items():
         parts = [case.build_base(v), case.build_lid(v)] + ([case.build_cable_cap(v)] if v.use_cap else [])
         for rot in (0, 180):
             for p in parts:
@@ -957,7 +961,7 @@ def self_check(kit: Kit, wedges: Dict[float, cq.Workplane], placements: Dict[flo
     if _ivol(cradle, rays) > 1e-3:
         raise RuntimeError("cradle vignettes the camera")
     held = [("cradle", cradle)]
-    for vname, v in kit.variants.items():
+    for vname, v in kit.cradle_variants.items():
         env = case.build_size_mockup(v)
         held += [(f"{vname} case", env), (f"{vname} case flipped", env.rotate((0, 0, 0), (0, 0, 1), 180))]
     for a, wedge in wedges.items():
@@ -1421,7 +1425,7 @@ def write_viewer(kit: Kit, by_drop, plate, cradle, out: str) -> None:
     """
     g = kit.g
     files = {"plate": plate, "cradle": cradle}
-    for vname, v in kit.variants.items():
+    for vname, v in kit.cradle_variants.items():       # shown in the cradle: the plain lid (see Kit.__init__)
         base = case.build_base(v).val()
         solids = [base] + ([case.build_cable_cap(v).val()] if v.use_cap else [])
         files[f"case_{vname}_base"] = cq.Workplane().add(cq.Compound.makeCompound(solids))

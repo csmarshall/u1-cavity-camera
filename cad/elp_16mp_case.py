@@ -63,12 +63,25 @@ class Params:
     # underside, 0.4 mm above the lens (front_gap), where the window opening is
     # smallest. Close to the lens means a small slip and almost no glare. The lid
     # prints face down, so the recess faces up in print (no overhang).
-    lens_slip: bool = True
+    lens_slip: bool = False      # off since the lid carries a phone lens protector (lens_ring); still buildable
     slip_d: float = 8.0          # 8 mm round #1.5 cover glass (lab stock item)
     slip_t: float = 0.19         # #1.5 is 0.16-0.19 mm; use the thick end
     slip_fit: float = 0.15       # radial clearance in the recess
     slip_glue: float = 0.06      # extra recess depth for the glue film
     slip_min_seat: float = 0.6   # slip overlap onto the ledge around the window, for glue
+    # Lens cover: an off-the-shelf phone camera lens protector (Charles, 2026-11-30). The lid
+    # carries a replica of one iPhone rear camera ring: a flush disc, ring_d across, with a groove
+    # round it for the protector's metal skirt. Source: Apple's accessory dimensional drawings,
+    # developer.apple.com/download/files/accessories/dimensional-drawings/iphone-17-pro.pdf, sheet
+    # 1 detail D (3X D16.20); the iPhone 18 Pro is D16.58 and its protectors do not fit a 17 Pro.
+    lens_ring: bool = True
+    lens_ring_d: float = 16.20   # iPhone 17 Pro rear camera ring
+    lens_ring_h: float = 1.88    # ring height over the camera plateau (same drawing): no skirt is longer
+    ring_skirt_w: float = 1.4    # ASSUMED radial room for a protector's metal skirt: measure one
+    ring_groove_extra: float = 0.1   # groove this much deeper than the ring is tall
+    ring_head_wall: float = 1.0  # lid material outside the groove
+    ring_floor: float = 0.6      # lid left above the groove
+    ring_clear_d: float = 13.0   # ASSUMED clear glass of a protector (inside its printed border): measure one
 
     # --- Fit ---
     fit: float = 0.3             # clearance per side around the PCB
@@ -78,7 +91,7 @@ class Params:
     # --- Shell ---
     wall: float = 1.8            # long side wall thickness
     floor: float = 1.6           # base floor thickness
-    lid_t: float = 1.6           # lid plate thickness
+    lid_t: float = 2.6           # lid plate thickness: the lens-protector groove (ring_h + extra) over ring_floor
     rail_w: float = 0.8          # width of the ledge the PCB edges sit on
     corner_r: float = 2.0        # outer vertical corner radius
     # Solid block at each end (holds the snap pocket, or the lid screw and its nut). 8.4 is the least
@@ -301,6 +314,15 @@ class Params:
         return self.base_h + self.lid_t - self.lid_screw_l
 
     @property
+    def ring_head_r(self):
+        """Radius of the lid's round head carrying the lens ring replica (0 without one)."""
+        return self.lens_ring_d / 2 + self.ring_skirt_w + self.ring_head_wall if self.lens_ring else 0.0
+
+    @property
+    def ring_groove_depth(self):
+        return self.lens_ring_h + self.ring_groove_extra
+
+    @property
     def ledge_xs(self):
         """[(x0, x1), ...] of the hold-down ledge runs: the board pocket less the lens block."""
         lens0 = self.lens_x - self.lens_block / 2 - self.ledge_lens_clear
@@ -457,7 +479,20 @@ def validate(p: Params) -> None:
         raise ValueError("mockup crosshair X arm runs off the end of the case")
     if p.mock_mark_lx <= outer_d + 4.0:
         raise ValueError("mockup crosshair X arm would be hidden inside the lens window")
-    if outer_d / 2 + abs(p.lens_y) > p.out_w / 2 - min_web:
+    if p.lens_ring:
+        if p.lid_t - p.ring_groove_depth < p.ring_floor - 1e-6:
+            raise ValueError(f"lid_t {p.lid_t} leaves under {p.ring_floor} mm over the {p.ring_groove_depth:.2f} mm protector groove")
+        # Every accepted ray leaves the lid inside the protector's clear glass
+        if outer_d > p.ring_clear_d:
+            raise ValueError(f"lens window ({outer_d:.2f} mm at the lid top) is wider than the protector's clear glass "
+                             f"({p.ring_clear_d} mm)")
+        for x, y in p.screw_pts:
+            gap = math.hypot(x - p.lens_x, y - p.lens_y) - p.ring_head_r - p.screw_head_d / 2
+            if gap < min_web:
+                raise ValueError(f"lid screw at x={x:.1f} runs into the lens-ring head ({gap:.2f} mm)")
+        log.debug("Lens ring: D%.2f disc, groove %.2f wide x %.2f deep, head D%.1f, window %.2f in %.1f clear glass",
+                  p.lens_ring_d, p.ring_skirt_w, p.ring_groove_depth, 2 * p.ring_head_r, outer_d, p.ring_clear_d)
+    elif outer_d / 2 + abs(p.lens_y) > p.out_w / 2 - min_web:
         raise ValueError(f"lens window ({outer_d:.2f} mm) too wide for a {p.out_w:.1f} mm lid")
     if not p.ledge_xs:
         raise ValueError("no room for the lid's hold-down ledges beside the lens block")
@@ -640,6 +675,14 @@ def build_lid(p: Params) -> cq.Workplane:
              p.out_l, p.out_w, p.lid_t, d_in, d_out)
 
     lid = _box(p.out_x0, p.out_x1, -hw, hw, z0, z0 + p.lid_t).edges("|Z").fillet(p.corner_r)
+    if p.lens_ring:
+        lid = lid.union(build_ring_head(p, z0, z0 + p.lid_t))
+        # Groove for the protector's skirt, down from the outer face, round the flush ring disc
+        r0, r1 = p.lens_ring_d / 2, p.lens_ring_d / 2 + p.ring_skirt_w
+        zg = z0 + p.lid_t - p.ring_groove_depth
+        groove = (cq.Workplane().add(cq.Solid.makeCylinder(r1, p.ring_groove_depth + 1, pnt=cq.Vector(p.lens_x, p.lens_y, zg)))
+                  .cut(cq.Workplane().add(cq.Solid.makeCylinder(r0, p.ring_groove_depth + 2, pnt=cq.Vector(p.lens_x, p.lens_y, zg - 0.5)))))
+        lid = lid.cut(groove)
 
     eps = 0.05
     slope = (d_out - d_in) / 2 / p.lid_t
@@ -669,6 +712,11 @@ def build_lid(p: Params) -> cq.Workplane:
 
     lid = lid.union(build_ledges(p))
     return lid
+
+
+def build_ring_head(p: Params, z0: float, z1: float) -> cq.Workplane:
+    """Round head on the lid outline at the lens, big enough for the lens ring, its groove and a wall."""
+    return cq.Workplane().add(cq.Solid.makeCylinder(p.ring_head_r, z1 - z0, pnt=cq.Vector(p.lens_x, p.lens_y, z0)))
 
 
 def build_ledges(p: Params) -> cq.Workplane:
@@ -712,6 +760,8 @@ def build_size_mockup(p: Params) -> cq.Workplane:
     hw, z_top = p.out_w / 2, p.base_h + p.lid_t
     log.info("Building size mockup: %.1f x %.1f x %.1f mm", p.out_l, p.out_w, z_top)
     body = _box(p.out_x0, p.out_x1, -hw, hw, 0, z_top).edges("|Z").fillet(p.corner_r)
+    if p.lens_ring:
+        body = body.union(build_ring_head(p, p.base_h, z_top))
     if p.use_nozzle:
         body = body.union(build_nozzle(p))
         r_b = p.cable_w / 2
