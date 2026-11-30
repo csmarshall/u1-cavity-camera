@@ -52,17 +52,19 @@ def _mesh_xml(shape: cq.Workplane, tol: float, ang: float) -> Tuple[str, int]:
     return out.getvalue(), len(tris)
 
 
-def write(path: str, name: str, parts: List[Tuple[str, cq.Workplane, int]],
-          tol: float = 0.02, ang: float = 0.1) -> None:
+def write(path: str, name: str, parts: list, tol: float = 0.02, ang: float = 0.1) -> None:
     """
-    Write `parts` [(part name, shape, extruder number 1..n), ...] as one object called `name`.
-    Shapes must already be in print orientation and registered to each other.
+    Write `parts` [(part name, shape, extruder 1..n[, {orca setting: value}]), ...] as one object
+    called `name`. The optional dict becomes per-part Orca settings (e.g. wall_loops). Shapes must
+    already be in print orientation and registered to each other.
     """
     if not parts:
         raise ValueError("no parts")
     assembly_id = len(parts) + 1
     objects, comps, cfg_parts = [], [], []
-    for k, (pname, shape, extruder) in enumerate(parts, start=1):
+    for k, part in enumerate(parts, start=1):
+        pname, shape, extruder = part[:3]
+        extra = part[3] if len(part) > 3 else {}
         mesh, ntri = _mesh_xml(shape, tol, ang)
         if ntri == 0:
             raise ValueError(f"part {pname!r} has no triangles")
@@ -72,7 +74,8 @@ def write(path: str, name: str, parts: List[Tuple[str, cq.Workplane, int]],
                          f'      <metadata key="name" value="{pname}"/>\n'
                          f'      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
                          f'      <metadata key="extruder" value="{extruder}"/>\n'
-                         f'    </part>\n')
+                         + "".join(f'      <metadata key="{key}" value="{val}"/>\n' for key, val in extra.items())
+                         + '    </part>\n')
         log.debug("3MF part %d %r: %d triangles, extruder %d", k, pname, ntri, extruder)
     objects_model = (f'<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" '
                      f'xmlns="{CORE}" xmlns:p="{PROD}" requiredextensions="p"><resources>'
@@ -104,4 +107,4 @@ def write(path: str, name: str, parts: List[Tuple[str, cq.Workplane, int]],
         z.writestr("3D/_rels/3dmodel.model.rels", model_rels)
         z.writestr("3D/Objects/object_1.model", objects_model)
         z.writestr("Metadata/model_settings.config", settings)
-    log.info("Wrote %s: one object %r with parts %s", path, name, [(n, e) for n, _, e in parts])
+    log.info("Wrote %s: one object %r with parts %s", path, name, [(q[0], q[2]) for q in parts])
