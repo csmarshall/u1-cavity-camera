@@ -188,7 +188,7 @@ def render_section(layers: Sequence[Layer], axis: str, at: float, title: str, pa
     ax.grid(True, linewidth=0.3, alpha=0.5)
     ax.set_xlabel(f"{u_name} (mm)"); ax.set_ylabel("Z (mm)")
     ax.set_title(f"{title}\nsection plane {axis.upper()} = {at:.2f} mm")
-    ax.legend(loc="upper right", fontsize=8)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8, borderaxespad=0.0)   # outside: never hides geometry
     fig.tight_layout()
     fig.savefig(path_png, dpi=FIG_DPI)
     plt.close(fig)

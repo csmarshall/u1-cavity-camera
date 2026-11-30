@@ -83,6 +83,10 @@ class Params:
     ring_groove_extra: float = 0.1   # groove this much deeper than the ring is tall
     ring_head_wall: float = 1.0  # lid material outside the groove
     ring_floor: float = 0.6      # lid left above the groove
+    # Buttresses on the case's long walls under the lid head's overhang (the head is wider than the
+    # case): full width at the lid seam, tapering down the wall over this many times the overhang
+    # (Charles, 2026-11-30). The base prints seam down, so they stand on their wide end.
+    head_brace_ratio: float = 2.0
     ring_clear_d: float = 13.0   # ASSUMED clear glass of a protector (inside its printed border): measure one
     # Stand-in protector for the viewer, renders and checks (never printed): ASSUMED typical sizes
     protector_glass_t: float = 0.35  # glass disc on the ring top
@@ -616,6 +620,10 @@ def build_base(p: Params) -> cq.Workplane:
                              y_in, y_out, p.floor, p.base_h + 1))
         log.debug("Side slot x=%.1f on %s wall", p.cable_x, "+Y" if p.cable_side > 0 else "-Y")
 
+    braces = build_head_braces(p)
+    if braces is not None:
+        base = base.union(braces)
+
     if p.closure == "screw":
         _, z_top = p.nut_z
         for x, y in p.screw_pts:
@@ -707,6 +715,30 @@ def build_ring_head(p: Params, z0: float, z1: float) -> cq.Workplane:
     return cq.Workplane().add(cq.Solid.makeCylinder(p.ring_head_r, z1 - z0, pnt=cq.Vector(p.lens_x, p.lens_y, z0)))
 
 
+def build_head_braces(p: Params) -> cq.Workplane:
+    """
+    Tapered buttresses under the lid head where it overhangs both long walls: in each cross-section
+    a triangle from the wall face at the seam out to the head's edge, and down the wall face
+    head_brace_ratio x the overhang, clipped to the head's round outline. Part of the base; None
+    when the head does not overhang.
+    """
+    hw, r = p.out_w / 2, p.ring_head_r
+    over = r - hw - abs(p.lens_y)
+    if not p.lens_ring or over <= 0:
+        return None
+    z1 = p.base_h
+    h = min(p.head_brace_ratio * over, z1)        # never below the case back (the thin-floor case is short)
+    head = cq.Workplane().add(cq.Solid.makeCylinder(r, h + 0.01, pnt=cq.Vector(p.lens_x, p.lens_y, z1 - h)))
+    out = None
+    for side in (1, -1):
+        tri = [(side * (hw - 0.01), z1), (side * r, z1), (side * (hw - 0.01), z1 - h)]
+        wedge = cq.Workplane("YZ", origin=(p.lens_x - r - 1, 0, 0)).polyline(tri).close().extrude(2 * r + 2)
+        brace = head.intersect(wedge)
+        out = brace if out is None else out.union(brace)
+    log.debug("Head braces: %.2f mm overhang each side, %.1f mm tall", over, h)
+    return out
+
+
 def build_ledges(p: Params) -> cq.Workplane:
     """
     Hold-down ledges hanging from the lid along both long cavity walls, ledge_gap off the wall,
@@ -750,6 +782,9 @@ def build_size_mockup(p: Params) -> cq.Workplane:
     body = _box(p.out_x0, p.out_x1, -hw, hw, 0, z_top).edges("|Z").fillet(p.corner_r)
     if p.lens_ring:
         body = body.union(build_ring_head(p, p.base_h, z_top))
+        braces = build_head_braces(p)
+        if braces is not None:
+            body = body.union(braces)
     if p.use_nozzle:
         body = body.union(build_nozzle(p))
         r_b = p.cable_w / 2
