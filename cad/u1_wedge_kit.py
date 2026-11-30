@@ -68,6 +68,9 @@ class KitParams:
     # Shift 35 is the slide-test reading (Charles, 2026-11-30). --pose defaults to it and the viewer's explorer opens on it.
     chosen_pose: Tuple[float, float, float, float] = (45.0, 17.5, 0.0, 35.0)
     chosen_case: str = "side+Y:180"
+    # Which iPhone's lens protectors the lid takes (case.PHONES); --phone overrides. The default
+    # (17 Pro) keeps the plain file names, other phones get a suffix.
+    protector_phone: str = "iphone17pro"
     viewer_drops: Tuple[float, ...] = (0.0,)   # raising/lowering was compared and dropped (Charles: keep position)
     # Dovetail rail on the plate (profile in YZ, running along X)
     rail_base_w: float = 8.0         # width at the plate face (Z)
@@ -197,11 +200,12 @@ class Kit:
 
     def __init__(self, kp: KitParams):
         self.kp = kp
-        self.cp = case.Params()                       # reference case for the pose frame
+        ph = kp.protector_phone
+        self.cp = case.Params(protector_phone=ph)     # reference case for the pose frame
         self.variants = {
-            "end": case.Params(),
-            "side+Y": case.Params(cable_exit="side_end", cable_side=1),
-            "side-Y": case.Params(cable_exit="side_end", cable_side=-1),
+            "end": case.Params(protector_phone=ph),
+            "side+Y": case.Params(cable_exit="side_end", cable_side=1, protector_phone=ph),
+            "side-Y": case.Params(cable_exit="side_end", cable_side=-1, protector_phone=ph),
         }
         # The cradle kit predates the lid's lens-protector ring (case.Params.lens_ring): its lips
         # would run into the D21 head. The cradle was dropped for the cradle-free final, which is
@@ -1001,8 +1005,9 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     os.makedirs(out, exist_ok=True)
     tag = f"{angle:g}deg_dy{dy:g}_dz{dz:g}_shift{shift:g}"
     vtag = vname.replace("+", "p").replace("-", "m")
-    files = {f"pose_casewedge_{vtag}_{tag}.stl": case.print_base(p, body),
-             f"pose_lid_{vtag}.stl": case.print_lid(p, lid)}
+    ptag = "" if p.protector_phone == KitParams.protector_phone else f"_{p.protector_phone}"
+    files = {f"pose_casewedge_{vtag}_{tag}{ptag}.stl": case.print_base(p, body),
+             f"pose_lid_{vtag}{ptag}.stl": case.print_lid(p, lid)}
     # The viewer's "Case only" view shows the final too (assembled, case frame)
     view_files = {"view_base.stl": body, "view_lid.stl": lid, "view_module.stl": case.mock_module(p),
                   "view_protector.stl": case.mock_protector(p)}
@@ -1200,6 +1205,8 @@ def main() -> None:
                     help="build the slide TEST mount instead: the case clicks along a dovetail every 1 mm with a "
                          "scale, to find the right elevation by hand. Same four numbers as --pose (the shift is "
                          "the nominal); bare --slide-test uses KitParams.chosen_pose.")
+    ap.add_argument("--phone", choices=sorted(case.PHONES), default=KitParams.protector_phone,
+                    help="which iPhone's lens protectors the lid takes (non-default phones get a file suffix)")
     ap.add_argument("--case", default=KitParams.chosen_case,
                     help="case variant and turn for --pose, VARIANT:0|180 (default side+Y:180 = cable out the +X "
                          "side face by the top end, the X+ Y+ corner)")
@@ -1208,7 +1215,8 @@ def main() -> None:
     args = ap.parse_args()
     logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
                         datefmt="%Y-%m-%dT%H:%M:%S%z")
-    kp = KitParams(angles=tuple(args.angles), below_slope_deg=args.slope, below_gap=args.gap, drop=args.drop)
+    kp = KitParams(angles=tuple(args.angles), below_slope_deg=args.slope, below_gap=args.gap, drop=args.drop,
+                   protector_phone=args.phone)
     log.debug("Kit parameters: %s", asdict(kp))
     kit = Kit(kp)
     plate, cradle = kit.build_plate(), kit.build_cradle()

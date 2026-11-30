@@ -40,6 +40,17 @@ import cadquery as cq
 log = logging.getLogger("elp_16mp_case")
 
 
+# Phone lens protectors the lid can take: Apple's rear camera ring per phone, from its accessory
+# dimensional drawings (developer.apple.com/download/files/accessories/dimensional-drawings/
+# iphone-17-pro.pdf and iphone-18-pro.pdf, sheet 1 detail D: all three rear rings are the same,
+# "3X"; side view: camera plateau to rear camera glass). clear_d is ASSUMED: the protector's clear
+# glass inside its printed border, scaled with the ring; measure one before relying on it.
+PHONES = {
+    "iphone17pro": dict(ring_d=16.20, ring_h=1.88, clear_d=13.0),
+    "iphone18pro": dict(ring_d=16.58, ring_h=2.11, clear_d=13.3),
+}
+
+
 @dataclass
 class Params:
     # --- Board (published) ---
@@ -78,25 +89,21 @@ class Params:
     slip_glue: float = 0.06      # extra recess depth for the glue film
     slip_min_seat: float = 0.6   # slip overlap onto the ledge around the window, for glue
     # Lens cover: an off-the-shelf phone camera lens protector (Charles, 2026-11-30). The lid
-    # carries a replica of one iPhone rear camera ring: a flush disc, ring_d across, with a groove
-    # round it for the protector's metal skirt. Source: Apple's accessory dimensional drawings,
-    # developer.apple.com/download/files/accessories/dimensional-drawings/iphone-17-pro.pdf, sheet
-    # 1 detail D (3X D16.20); the iPhone 18 Pro is D16.58 and its protectors do not fit a 17 Pro.
+    # carries a replica of one iPhone rear camera ring (PHONES): a flush disc with a groove round it
+    # for the protector's metal skirt. 17 Pro and 18 Pro protectors do not fit each other's ring.
     lens_ring: bool = True
-    lens_ring_d: float = 16.20   # iPhone 17 Pro rear camera ring
-    lens_ring_h: float = 1.88    # ring height over the camera plateau (same drawing): no skirt is longer
+    protector_phone: str = "iphone17pro"   # key into PHONES; Charles: 17 Pro by default, 18 Pro as a variant
     # Spare room outside a typical protector's skirt (protector_skirt_t), so other brands fit: only
     # the ring replica (lens_ring_d) has to match. Charles picked 1.5 mm (2026-11-30) from a
     # comparison of 1.0 / 1.5 / 2.4 (head D21.4 / 22.4 / 24.2).
     skirt_spare: float = 1.5
-    ring_groove_extra: float = 0.1   # groove this much deeper than the ring is tall
+    ring_groove_extra: float = 0.0   # groove this much deeper than the ring is tall (no skirt is longer than the ring)
     ring_head_wall: float = 1.0  # lid material outside the groove
-    ring_floor: float = 0.6      # lid left above the groove
+    ring_floor: float = 0.5      # lid left above the groove (prints as a bridge round the ring)
     # Buttresses on the case's long walls under the lid head's overhang (the head is wider than the
     # case): full width at the lid seam, tapering down the wall over this many times the overhang
     # (Charles, 2026-11-30). The base prints seam down, so they stand on their wide end.
     head_brace_ratio: float = 2.0
-    ring_clear_d: float = 13.0   # ASSUMED clear glass of a protector (inside its printed border): measure one
     # Stand-in protector for the viewer, renders and checks (never printed): ASSUMED typical sizes
     protector_glass_t: float = 0.35  # glass disc on the ring top
     protector_skirt_t: float = 0.6   # aluminium skirt wall round the ring
@@ -110,7 +117,7 @@ class Params:
     # --- Shell ---
     wall: float = 1.8            # long side wall thickness
     floor: float = 1.6           # base floor thickness
-    lid_t: float = 2.6           # lid plate thickness: the lens-protector groove (ring_h + extra) over ring_floor
+    lid_t_min: float = 2.6       # lid plate thickness, unless the protector groove needs more (lid_t)
     rail_w: float = 0.8          # width of the ledge the PCB edges sit on
     corner_r: float = 2.0        # outer vertical corner radius
     # Solid block at each end (holds the snap pocket, or the lid through-bolt and its nut pocket);
@@ -347,6 +354,32 @@ class Params:
     def ring_skirt_w(self):
         """Radial width of the protector-skirt groove: a typical skirt plus skirt_spare."""
         return self.protector_skirt_t + self.skirt_spare
+
+    @property
+    def phone(self):
+        if self.protector_phone not in PHONES:
+            raise ValueError(f"protector_phone must be one of {sorted(PHONES)}, got {self.protector_phone!r}")
+        return PHONES[self.protector_phone]
+
+    @property
+    def lens_ring_d(self):
+        """Diameter of the phone's rear camera ring (the replica on the lid)."""
+        return self.phone["ring_d"]
+
+    @property
+    def lens_ring_h(self):
+        """Height of the phone's camera ring over its plateau: no protector skirt is longer."""
+        return self.phone["ring_h"]
+
+    @property
+    def ring_clear_d(self):
+        """ASSUMED clear glass of a protector for this phone."""
+        return self.phone["clear_d"]
+
+    @property
+    def lid_t(self):
+        """Lid thickness: lid_t_min, or more if the protector groove plus its floor needs it."""
+        return max(self.lid_t_min, self.ring_groove_depth + self.ring_floor) if self.lens_ring else self.lid_t_min
 
     @property
     def ring_head_r(self):
@@ -1126,6 +1159,8 @@ def main() -> None:
     ap.add_argument("--closure", choices=["snap", "screw"], default=Params.closure)
     ap.add_argument("--cable-exit", choices=["end", "side_end", "side"], default="end")
     ap.add_argument("--cable-side", type=int, choices=[1, -1], default=1, help="side_end/side: +1 = +Y wall, -1 = -Y wall")
+    ap.add_argument("--phone", choices=sorted(PHONES), default=Params.protector_phone,
+                    help="which iPhone's lens protectors the lid takes (files get a suffix unless it is the default)")
     ap.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"),
                     choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     args = ap.parse_args()
@@ -1133,7 +1168,7 @@ def main() -> None:
                         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
                         datefmt="%Y-%m-%dT%H:%M:%S%z")
 
-    p = Params(closure=args.closure, cable_exit=args.cable_exit, cable_side=args.cable_side)
+    p = Params(closure=args.closure, cable_exit=args.cable_exit, cable_side=args.cable_side, protector_phone=args.phone)
     log.debug("Parameters: %s", asdict(p))
     try:
         validate(p)
@@ -1177,7 +1212,8 @@ def main() -> None:
         exports["elp_16mp_coupon_lid.stl"] = flip_lid(c_lid)
     # Non-default variants get a suffix so they never overwrite the default files
     sfx = ("" if p.closure == Params.closure else f"_{p.closure}") + \
-          ("" if p.cable_exit == "end" else f"_{p.cable_exit}{'+Y' if p.cable_side > 0 else '-Y'}")
+          ("" if p.cable_exit == "end" else f"_{p.cable_exit}{'+Y' if p.cable_side > 0 else '-Y'}") + \
+          ("" if p.protector_phone == Params.protector_phone else f"_{p.protector_phone}")
     if sfx:
         exports = {n.replace(".stl", f"{sfx}.stl").replace(".step", f"{sfx}.step"): v for n, v in exports.items()}
     iteration_path = os.path.join(args.out, f"elp_16mp_iteration{sfx}.step")
