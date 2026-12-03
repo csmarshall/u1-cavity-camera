@@ -5,8 +5,8 @@ cases (wedge straight on the plate, and the raised one for a spacer), the two-ma
 for dressing the camera cable inside the enclosure, with the print settings baked in.
 
 The cable clip is a downloaded STL (passed with --clip, not committed: its licence is unknown).
-Its base gets a VHB pad: tape_w across the cable (Charles's roll of 0.94 in VHB = 24 mm) so a
-strip cut off the roll covers it exactly, and pad_l along the cable, pad_t thick.
+Its base gets a VHB pad: TAPE_W along the cable (Charles's roll of 0.94 in VHB = 24 mm) so a
+strip cut off the roll covers it exactly, PAD_L across it, PAD_T thick.
 
 Settings: the flattened U1 machine preset, the 0.16 mm process (the lid's ring groove, labels and
 TPU anchor want it; one layer height for the plate because the prime tower needs it), the user's
@@ -38,8 +38,8 @@ import u1_wedge_kit as uk  # noqa: E402
 
 log = logging.getLogger("test_harness_plate")
 
-TAPE_W = 24.0           # VHB roll width, mm (0.94 in): the pad's width across the cable
-PAD_L = 18.0            # pad length along the cable (a bit past the 15 mm clip)
+TAPE_W = 24.0           # VHB roll width, mm (0.94 in): the pad's long side, along the cable (Charles, 2026-12-03)
+PAD_L = 18.0            # pad width across the cable (a bit past the 14.5 mm clip)
 PAD_T = 1.2             # pad thickness (6 layers at 0.16)
 PAD_R = 1.5             # pad corner radius
 
@@ -76,7 +76,7 @@ def clip_with_pad(path: str) -> trimesh.Trimesh:
     # Cable axis: the clip's profile is extruded along the axis with the big flat end faces
     ends = {ax: clip.area_faces[abs(clip.face_normals[:, ax]) > 0.99].sum() for ax in (0, 1)}
     along = max(ends, key=ends.get)
-    w, l = (PAD_L, TAPE_W) if along == 0 else (TAPE_W, PAD_L)
+    w, l = (TAPE_W, PAD_L) if along == 0 else (PAD_L, TAPE_W)     # the long side runs with the cable
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     if w < x1 - x0 or l < y1 - y0:
         raise RuntimeError("VHB pad smaller than the clip base")
