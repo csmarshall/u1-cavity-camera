@@ -6,3 +6,4 @@ __pycache__/
 session-state.md
 CLAUDE.local.md
 .claude/worktrees/
+local/
