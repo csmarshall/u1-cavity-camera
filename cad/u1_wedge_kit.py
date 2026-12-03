@@ -75,7 +75,11 @@ class KitParams:
     # Dovetail rail on the plate (profile in YZ, running along X)
     rail_base_w: float = 8.0         # width at the plate face (Z)
     rail_h: float = 3.0              # height off the plate face (Y)
-    rail_flank_deg: float = 45.0     # flank angle from the plate face; 45 prints support-free
+    rail_flank_deg: float = 45.0     # TOP flank angle from the plate face; 45 prints support-free
+    # BOTTOM flank: square to the plate face (Charles, 2026-12-03: the joints go together one way only).
+    # The asymmetric profile cannot slide on upside down, and the 45 deg hook stays on top, where the
+    # case's weight levers the joint off the plate. Every joint (plate -> spacer -> wedge) uses it.
+    rail_flank_bottom_deg: float = 90.0
     # Slot clearance per side. 0.2 jammed part-way on (PC-GF test print, Charles 2026-11-30): the
     # rail's 45 deg flanks overhang as printed (plate back down) and the wedge's bed-side mouth
     # carries the first layer's squish. stl/kit_rail_coupon_* tries this value and one either side.
@@ -97,6 +101,13 @@ class KitParams:
     # keys, screws or nuts between them now the slide is gone). Its pad on the case back is
     # direct_pad_l long, centred where the case back meets rail height.
     direct_pad_l: float = 34.0
+    # Spacer (Charles, 2026-12-03): a separate block between plate and wedge, slot on its back for the
+    # plate's rail and the same rail on its front for the wedge. It pushes the case out from the wall,
+    # opening the gap between the plate's bottom edge and the case so the camera can go up
+    # (Kit.max_raise works out how far; the removable window's keep-out stops it a few mm up).
+    # --spacer builds that variant; 0 = the wedge straight on the plate.
+    spacer_variant_t: float = 5.0
+    raise_step: float = 0.5          # resolution of the max_raise search
     screw_clear_d: float = 3.4
     screw_csk_d: float = 6.5         # M3 countersunk head, flush with the cradle floor top
     # Universal cradle
@@ -223,6 +234,8 @@ class Kit:
         self.shift = 0.0                              # camera slid up its own axis, mm (custom pose only)
         self.slide = None                             # Slide geometry once setup_slide() has run (cradle-free mount)
         self.half_w = None                            # wedge half-width (world X); None = the cradle's, g.wall_out
+        self.rail_y = 0.0                             # rail / slot offset out from the plate face: the spacer's front rail
+        self.spacer_t = 0.0                           # spacer between plate and wedge, mm (0 = none)
         self.g.cradle_x0, self.g.cradle_x1 = -(half - self.mp.end_margin), half - self.mp.end_margin
         # The kit plate has no hinge arms: it sits between two ribs on the lip
         hp = kp.rib_spacing / 2 - kp.rib_clear
@@ -293,11 +306,13 @@ class Kit:
         before 2026-11-30) left only grow * sin 45 = 0.14 mm of real gap at a nominal 0.2.
         """
         kp, mp = self.kp, self.mp
-        y0, y1 = mp.plate_t - 1.0, mp.plate_t + kp.rail_h + grow   # 1 mm into the plate: no stray faces
-        th = math.radians(kp.rail_flank_deg)
-        half = lambda y: kp.rail_base_w / 2 + (y - mp.plate_t) / math.tan(th) + grow / math.sin(th)
+        yb = mp.plate_t + self.rail_y                               # the face the rail stands on
+        y0, y1 = yb - 1.0, yb + kp.rail_h + grow                    # 1 mm into that face: no stray faces
+        th_t, th_b = math.radians(kp.rail_flank_deg), math.radians(kp.rail_flank_bottom_deg)
+        top = lambda y: kp.rail_base_w / 2 + (y - yb) / math.tan(th_t) + grow / math.sin(th_t)
+        bot = lambda y: kp.rail_base_w / 2 + (y - yb) / math.tan(th_b) + grow / math.sin(th_b)
         c = self.rail_c
-        return [(y0, c - half(y0)), (y1, c - half(y1)), (y1, c + half(y1)), (y0, c + half(y0))]
+        return [(y0, c - bot(y0)), (y1, c - bot(y1)), (y1, c + top(y1)), (y0, c + top(y0))]
 
     def _profile_hull(self, ends: List[Tuple[float, float]]) -> cq.Workplane:
         """Convex hull of rail profiles: [(x, grow), ...] -> a tapered prism along X (the profile is convex)."""
@@ -318,7 +333,7 @@ class Kit:
         body = fm._prism_x(self.rail_profile(grow), x0 + tip - 0.01, x1)
         return body.union(self._profile_hull([(x0, grow - tip), (x0 + tip, grow)]))
 
-    def slot(self, clear: float = None) -> cq.Workplane:
+    def slot(self, clear: float = None, faces: Tuple[float, float] = None) -> cq.Workplane:
         """
         The wedge's dovetail slot: the rail grown by `clear` (default rail_clear) all through,
         flared by rail_lead_in at both mouths (x = +/- wedge half-width). The flare is also the
@@ -327,9 +342,9 @@ class Kit:
         kp, w = self.kp, self.wedge_hw
         clear = kp.rail_clear if clear is None else clear
         li = kp.rail_lead_in
+        faces = (-w, w) if faces is None else faces
         slot = fm._prism_x(self.rail_profile(clear), -50, 50)
-        for side in (-1, 1):
-            face = side * w
+        for side, face in zip((-1, 1), faces):
             slot = slot.union(self._profile_hull([(face + side * 1.0, clear + li + 1.0), (face - side * li, clear)]))
         return slot
 
@@ -368,6 +383,62 @@ class Kit:
         stop = _box(stop_x0, stop_x0 + kp.stop_l, mp.plate_t - 1.0, mp.plate_t + kp.rail_h,
                     self.rail_c - self.rail_top_w / 2, self.rail_c + self.rail_top_w / 2)
         return plate.union(self.rail(tip=kp.rail_tip)).union(stop)
+
+    def build_spacer(self) -> cq.Workplane:
+        """
+        The spacer (world, at the plate): spacer_t thick, as tall as the wedge's face on the plate,
+        the wedge's width plus a stop. Its back takes the plate's rail (slot flared at both mouths),
+        its front carries the same rail (tapered entry at -X) and a stop at +X, so the wedge slides
+        on exactly as it does onto the plate.
+        """
+        kp, mp, w, s = self.kp, self.mp, self.wedge_hw, self.spacer_t
+        za0, za1 = self.rail_c - self.rail_top_w / 2 - 2.0, self.rail_c + self.rail_top_w / 2 + 2.0
+        xs = w + kp.rail_clear                      # the stop face, clear of the wedge's end as built
+        x1 = xs + kp.stop_l
+        body = _box(-w, x1, mp.plate_t, mp.plate_t + s, za0, za1)
+        keep = self.rail_y
+        try:
+            self.rail_y = 0.0
+            back = self.slot(faces=(-w, x1))
+            self.rail_y = s
+            front = self.rail(x0=-w, x1=w, tip=kp.rail_tip)
+        finally:
+            self.rail_y = keep
+        stop = _box(xs, x1, mp.plate_t + s - 1.0, mp.plate_t + s + kp.rail_h,
+                    self.rail_c - self.rail_top_w / 2, self.rail_c + self.rail_top_w / 2)
+        return _clean(body.cut(back).union(front).union(stop))
+
+    def print_spacer(self, sp: cq.Workplane) -> cq.Workplane:
+        """Spacer standing on its +X (stop) end: both dovetails are vertical prisms, nothing overhangs."""
+        sp = sp.rotate((0, 0, 0), (0, 1, 0), 90)
+        return sp.translate((0, 0, -_exact_zmin(sp)))
+
+    def max_raise(self, angle: float, held: List[cq.Workplane]) -> float:
+        """
+        How far up the held parts (case-frame envelopes, at the current pose) can go once the
+        spacer has pushed them spacer_t out from the wall: stepped by raise_step until anything
+        reaches the cover, the plate + rail, the spacer, the toolhead or the window.
+        """
+        kp, g = self.kp, self.g
+        keep_rail = self.rail_y
+        try:
+            self.rail_y = 0.0
+            plate = self.build_plate()
+        finally:
+            self.rail_y = keep_rail
+        keep = [g.to_world(g.cover()), self.toolhead(), self.window(), plate,
+                _box(-500, 500, -1, self.mp.plate_t + kp.lip_gap, 0, self.mp.plate_h)]
+        if self.spacer_t > 0:
+            keep.append(self.build_spacer())
+        posed = [self.posed(h, angle).translate((0, self.spacer_t, 0)) for h in held]
+        d = 0.0
+        while d < 50:
+            nxt = d + kp.raise_step
+            if any(_ivol(p.translate((0, 0, nxt)), k) > 1e-3 for p in posed for k in keep):
+                break
+            d = nxt
+        log.info("Spacer %.1f mm: the camera can go %.1f mm up", self.spacer_t, d)
+        return d
 
     def g_plate_body(self) -> cq.Workplane:
         """Plate slab with countersunk M3 holes (from u1_front_mount, no hinge)."""
@@ -459,7 +530,7 @@ class Kit:
         # Face A on the plate front, tall enough to swallow the rail
         za0 = self.rail_c - self.rail_top_w / 2 - 2.0
         za1 = self.rail_c + self.rail_top_w / 2 + 2.0
-        ya = mp.plate_t + 0.0
+        ya = mp.plate_t + self.spacer_t
         a_pts = [cq.Vector(-w, ya, za0), cq.Vector(w, ya, za0), cq.Vector(w, ya, za1), cq.Vector(-w, ya, za1)]
         # Face B: pad on the cradle floor's outer plane around the upper key. Case -X
         # is up in portrait-below; pair corners by their world position: A's top edge
@@ -502,10 +573,10 @@ class Kit:
         # wedge out of the plate slab and the cover
         # Rail carrier: a solid block that wraps the dovetail with carrier_wall all round,
         # so shallow wedges (whose loft hugs the plate) still hold the rail
-        y_car = mp.plate_t + kp.rail_h + kp.rail_clear + kp.carrier_wall
-        carrier = _box(-w, w, mp.plate_t, y_car, za0, za1)
+        y_car = ya + kp.rail_h + kp.rail_clear + kp.carrier_wall
+        carrier = _box(-w, w, ya, y_car, za0, za1)
         hull = hull.union(carrier)
-        hull = hull.cut(_box(-500, 500, -100, mp.plate_t, 0, mp.plate_h)).cut(g.to_world(g.cover()))
+        hull = hull.cut(_box(-500, 500, -100, ya, 0, mp.plate_h)).cut(g.to_world(g.cover()))
         hull = _clean(hull)
         if self.slide is not None:
             wedge = self._slide_wedge_features(hull, angle)
@@ -850,6 +921,8 @@ def check_pose(kit: Kit, a: float, wedge: cq.Workplane, plate: cq.Workplane,
     plate_body = kit.g_plate_body()
     keep_outs = [("cover", cover_w), ("plate", plate_body), ("rail", plate), ("toolhead keep-out", th),
                  (f"window (above {kp.window_z - kp.window_margin:.0f} mm over the lip edge)", win)]
+    if kit.spacer_t > 0:
+        keep_outs.append(("spacer", kit.build_spacer()))
     for name, part in list(held) + list(envelopes):
         posed = kit.posed(part, a)
         for kname, k in keep_outs:
@@ -938,8 +1011,24 @@ def build_case_wedge(kit: Kit, vname: str, rot: int, angle: float) -> Tuple[cq.W
     return fused, wedge
 
 
+def spacer_pose(kit: Kit, pose: Tuple[float, float, float, float], vname: str, rot: int,
+                spacer: float) -> Tuple[float, float, float, float]:
+    """The pose with a `spacer` mm spacer: out from the wall by the spacer, up by Kit.max_raise."""
+    if not spacer:
+        return tuple(pose)
+    a, dy, dz, sh = pose
+    kit.slide, kit.shift, kit.g.axis_Y = None, sh, dy
+    kit.set_drop(-dz)
+    p = kit.direct_params(vname)
+    kit.half_w = p.out_w / 2
+    kit.spacer_t = spacer
+    held = [kit.to_mount_frame(x, rot) for x in (case.build_size_mockup(p), case.build_lid(p), case.mock_protector(p))]
+    up = kit.max_raise(a, held)
+    return (a, dy + spacer, dz + up, sh)
+
+
 def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz: float, shift: float,
-                      vname: str, rot: int, out: str) -> List[str]:
+                      vname: str, rot: int, out: str, spacer: float = 0.0) -> List[str]:
     """
     The final, cradle-free mount for a pose picked in the viewer's Pose explorer (or read off the
     slide test build's scale): the case base with the wedge built into its back, one print that
@@ -956,6 +1045,11 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     kit.g.axis_Y = dy
     p = kit.direct_params(vname)
     kit.half_w = p.out_w / 2
+    kit.spacer_t = kit.rail_y = spacer
+    if spacer:
+        need = kp.rail_h + kp.rail_clear + kp.carrier_wall
+        if spacer < need - 1e-6:
+            raise ValueError(f"a {spacer} mm spacer cannot hold the plate's rail behind its own (needs {need:.2f})")
     log.info("Direct pose: %.1f deg, dy %.1f, dz %.1f, camera shift %.1f mm, %s case turned %d deg, floor %.1f mm",
              angle, dy, dz, shift, vname, rot, p.floor)
     case.validate(p)
@@ -994,6 +1088,22 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     allowed = fm.overhang_area(case.print_base(std, case.build_base(std))) + kp.max_overhang_area
     printables = {"plate": (Kit.print_back_down(plate, 0.0), kp.max_overhang_area),
                   "case + wedge": (case.print_base(p, body), allowed)}
+    if spacer:
+        sp = kit.build_spacer()
+        if len(sp.solids().vals()) != 1 or not sp.val().isValid():
+            raise RuntimeError("spacer is not a single valid solid")
+        # Its back on the plate's rail: the same clearance all round as the wedge on the spacer
+        kit.rail_y = 0.0                         # the plate's own rail, through the spacer's length
+        plate_rail = kit.rail(x0=-kit.wedge_hw - 2.0, x1=kit.wedge_hw + kp.rail_clear + kp.stop_l + 2.0)
+        kit.rail_y = spacer
+        gap = _min_dist(plate_rail, sp)
+        log.debug("Spacer on the plate rail: min gap %.3f mm (want %.3f)", gap, kp.rail_clear)
+        if gap < kp.rail_clear - 1e-3:
+            raise RuntimeError(f"spacer-to-plate-rail gap {gap:.3f} mm is under the {kp.rail_clear:.2f} mm clearance")
+        # The wedge's face sits on the spacer's front, the spacer's back on the plate face
+        if _min_dist(sp, wedge) > kp.rail_clear + 1e-3 or _min_dist(sp, kit.g_plate_body()) > 1e-3:
+            raise RuntimeError("spacer does not bridge the plate and the wedge")
+        printables["spacer"] = (kit.print_spacer(sp), kp.max_overhang_area)
     for name, (part, limit) in printables.items():
         if abs(_exact_zmin(part)) > 1e-3:
             raise RuntimeError(f"{name} does not sit on the bed")
@@ -1003,14 +1113,17 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
             raise RuntimeError(f"{name}: {area:.0f} mm^2 of >45 deg overhang")
     log.info("Direct pose self-check passed: case fit, lens clear, cover/plate/toolhead/window clear, rail fit, printable")
     os.makedirs(out, exist_ok=True)
-    tag = f"{angle:g}deg_dy{dy:g}_dz{dz:g}_shift{shift:g}"
+    tag = f"{angle:g}deg_dy{dy:g}_dz{dz:g}_shift{shift:g}" + (f"_spacer{spacer:g}" if spacer else "")
     vtag = vname.replace("+", "p").replace("-", "m")
     ptag = "" if p.protector_phone == KitParams.protector_phone else f"_{p.protector_phone}"
     pads = case.build_tpu_pads(p)
     files = {f"pose_casewedge_{vtag}_{tag}{ptag}.stl": case.print_base(p, body),
              f"pose_lid_{vtag}{ptag}.stl": case.print_lid(p, lid),
              # TPU pads in the lid's own print frame: load both STLs as one object, TPU on this part
-             f"pose_lid_{vtag}{ptag}_tpu.stl": case.print_lid(p, pads)}
+             f"pose_lid_{vtag}{ptag}_tpu.stl": case.print_lid(p, pads),
+             "kit_wall_plate.stl": Kit.print_back_down(plate, 0.0)}
+    if spacer:
+        files[f"spacer_{spacer:g}mm.stl"] = printables["spacer"][0]
     # The viewer's "Case only" view shows the final too (assembled, case frame)
     view_files = {"view_base.stl": body, "view_lid.stl": lid, "view_tpu.stl": pads, "view_module.stl": case.mock_module(p),
                   "view_protector.stl": case.mock_protector(p)}
@@ -1221,6 +1334,9 @@ def main() -> None:
                     help="build the slide TEST mount instead: the case clicks along a dovetail every 1 mm with a "
                          "scale, to find the right elevation by hand. Same four numbers as --pose (the shift is "
                          "the nominal); bare --slide-test uses KitParams.chosen_pose.")
+    ap.add_argument("--spacer", type=float, nargs="?", const=KitParams.spacer_variant_t, default=0.0,
+                    help="with --pose: put a spacer this thick (bare: KitParams.spacer_variant_t) between plate and "
+                         "wedge; the camera moves out by it and up as far as Kit.max_raise allows")
     ap.add_argument("--phone", choices=sorted(case.PHONES), default=KitParams.protector_phone,
                     help="which iPhone's lens protectors the lid takes (non-default phones get a file suffix)")
     ap.add_argument("--case", default=KitParams.chosen_case,
@@ -1244,6 +1360,12 @@ def main() -> None:
         vname, rot = args.case.rsplit(":", 1)
         if vname not in kit.variants or rot not in ("0", "180"):
             raise SystemExit(f"--case must be one of {list(kit.variants)} with :0 or :180, got {args.case}")
+        if args.spacer and args.pose is not None:
+            # Out by the spacer, then up as far as the gap under the plate and the window allow
+            pose = spacer_pose(kit, pose, vname, int(rot), args.spacer)
+            log.info("Spacer %.1f mm: pose %s", args.spacer, pose)
+            build(kit, plate, *pose, vname=vname, rot=int(rot), out=args.out, spacer=args.spacer)
+            return
         build(kit, plate, *pose, vname=vname, rot=int(rot), out=args.out)
         return
     parts = kit.moving_parts()
@@ -1344,6 +1466,28 @@ def explorer_block(kit: Kit, names: Dict[str, str], out_dir: str) -> dict:
         fn = f"viewer_kit_final_{part}.stl"
         cq.exporters.export(shape, os.path.join(out_dir, fn), tolerance=0.02, angularTolerance=0.1)
         slide[part] = fn
+    # The finals the explorer can show: the wedge straight on the plate, and with the spacer
+    # (Charles, 2026-12-03), each a world-fixed wedge (+ spacer) at its own pose
+    picks = []
+    for sp in (0.0, kp.spacer_variant_t):
+        a1, dy1, dz1, s1 = spacer_pose(kit, kp.chosen_pose, cv, int(crot), sp)
+        kit.slide = None
+        kit.set_drop(-dz1)
+        kit.shift, g.axis_Y = s1, dy1
+        kit.half_w = cp.out_w / 2
+        kit.spacer_t = kit.rail_y = sp
+        tag = f"_spacer{sp:g}" if sp else ""
+        meshes = {"wedge": kit.build_wedge(a1)}
+        if sp:
+            meshes["spacer"] = kit.build_spacer()
+        fns = []
+        for part, shape in meshes.items():
+            fn = f"viewer_kit_final_{part}{tag}.stl"
+            cq.exporters.export(shape, os.path.join(out_dir, fn), tolerance=0.02, angularTolerance=0.1)
+            fns.append(fn)
+        picks.append({"label": f"Final mount + {sp:g} mm spacer" if sp else "Final mount (wedge on the plate)",
+                      "spacer": sp, "angle": a1, "dy": dy1, "dz": dz1, "shift": s1, "files": fns})
+        kit.spacer_t = kit.rail_y = 0.0
     kit.set_drop(0.0)
     kit.shift, g.axis_Y = 0.0, 0.0
     direct = {}
@@ -1369,7 +1513,8 @@ def explorer_block(kit: Kit, names: Dict[str, str], out_dir: str) -> dict:
             "nozzle_tips": tips, "plate": names["plate"], "cradle": names["cradle"],
             "slope": kp.below_slope_deg, "gap": kp.below_gap, "toolhead": [kp.toolhead_dy - kp.toolhead_margin, kp.toolhead_dz - kp.toolhead_margin],
             "window_z": kp.window_z - kp.window_margin, "direct": direct,
-            "chosen": {"angle": a0, "dy": dy0, "dz": dz0, "shift": s0, "case": kp.chosen_case}, "slide": slide}
+            "chosen": {"angle": a0, "dy": dy0, "dz": dz0, "shift": s0, "case": kp.chosen_case}, "slide": slide,
+            "picks": picks}
 
 
 def write_viewer(kit: Kit, by_drop, plate, cradle, out: str) -> None:
@@ -1441,6 +1586,9 @@ def _write_viewer(kit: Kit, by_drop, plate, cradle, out: str) -> None:
     configs["_explorer"] = explorer_block(kit, names, out)
     names.update({f"direct_{v}_{k}": fn for v, d in configs["_explorer"]["direct"].items() for k, fn in d.items()})
     names["slide_wedge"] = configs["_explorer"]["slide"]["wedge"]
+    for i, pk in enumerate(configs["_explorer"]["picks"]):
+        for fn in pk["files"]:
+            names[f"pick{i}_{fn}"] = fn
     with open(os.path.join(out, "viewer_kit.json"), "w") as f:
         json.dump({"files": sorted(set(names.values())), "configs": configs}, f, indent=1)
     log.info("Wrote viewer kit data: %d configs, %d meshes", len(configs), len(names))

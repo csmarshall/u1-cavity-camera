@@ -14,6 +14,7 @@ import render_previews as rp
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("pose", type=float, nargs=4, metavar=("ANGLE", "DY", "DZ", "SHIFT"))
 ap.add_argument("--final", action="store_true", help="render the keyed final instead of the slide test")
+ap.add_argument("--spacer", type=float, default=0.0, help="with --final: the spacer between plate and wedge, mm")
 ap.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "WARNING"))
 args = ap.parse_args()
 logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
@@ -25,6 +26,7 @@ plate = kit.build_plate()
 kit.set_drop(-dz); kit.shift = s; kit.g.axis_Y = dy
 cp = kit.direct_params(vname)
 kit.half_w = cp.out_w / 2
+kit.spacer_t = kit.rail_y = args.spacer        # after the plate: its rail stays on the plate face
 lid = case.build_lid(cp)
 out = R + "/docs/renders"
 
@@ -41,10 +43,20 @@ if args.final:
     L = [rp.Layer("base", kit.posed(kit.to_mount_frame(body, rot), a).val()), rp.Layer("plate", plate.val()),
          rp.Layer("lid", kit.posed(kit.to_mount_frame(lid, rot), a).val()),
          rp.Layer("cover", kit.posed(kit.to_mount_frame(case.mock_protector(cp), rot), a).val(), 0.45)]
+    if args.spacer:
+        L.insert(2, rp.Layer("mount", kit.build_spacer().val()))
     n_parts = len(L)
-    tag = f"final_{a:g}_dy{dy:g}_dz{dz:g}_shift{s:g}"
+    tag = f"final_{a:g}_dy{dy:g}_dz{dz:g}_shift{s:g}" + (f"_spacer{args.spacer:g}" if args.spacer else "")
+    sp_txt = f", {args.spacer:g} mm spacer (purple)" if args.spacer else ""
+    # Exploded along the rails (the slide-on direction, -X entry): plate, spacer, case + wedge apart
+    ex = [rp.Layer("plate", plate.translate((40, 0, 0)).val())]
+    if args.spacer:
+        ex.append(rp.Layer("mount", kit.build_spacer().translate((20, 0, 0)).val()))
+    ex.append(rp.Layer("base", kit.posed(kit.to_mount_frame(body, rot), a).val()))
+    rp.render_iso(ex, f"Joints, exploded along the rails{sp_txt}: one-way dovetail (45 deg hook on top, square bottom flank)",
+                  out + f"/{tag}_joints_iso.png", elev=20, azim=-150)
     rp.render_section(L + keepouts(), "x", 0.0, f"Final mount {a:g} deg, dy {dy:g}, shift {s:g} mm, case {vname}:{rot}: "
-                      "centreline section (wedge built into the case)", out + f"/{tag}_section.png")
+                      f"centreline section (wedge built into the case){sp_txt}", out + f"/{tag}_section.png")
     rp.render_iso(L[:n_parts], f"Final mount {a:g} deg, dy {dy:g}, shift {s:g} mm, case {vname}:{rot}",
                   out + f"/{tag}_iso.png", elev=15, azim=-30)
     rp.render_iso(L[:n_parts] + keepouts(), f"Final mount from below: cable end vs the cover and toolhead keep-out",
