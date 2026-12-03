@@ -12,7 +12,8 @@ Settings: the flattened U1 machine preset, the 0.16 mm process (the lid's ring g
 TPU anchor want it; one layer height for the plate because the prime tower needs it), the user's
 PCTG preset on filament 1 and TPU on filament 2 with the TPU tuned for a direct-drive tool head.
 Snapmaker Orca's CLI applies them, arranges the plate, writes the project 3MF and slices it as a
-check (the gcode estimate is reported, the gcode itself is not kept).
+check (the gcode estimate is reported). Both cases carry per-object bridge settings (CASE_SET) for
+the ceiling inside the case back.
 
     python3 tools/test_harness_plate.py --clip ~/Downloads/clip.stl [--clips 20] [--out local/]
 """
@@ -53,6 +54,16 @@ PROCESS_SET = {
     "sparse_infill_pattern": "gyroid",
     "enable_support": "0",              # everything is designed support-free
     "enable_prime_tower": "1",          # TPU oozes at each tool change
+}
+# Per-object settings for both cases: the inside of the case back prints as a 9 x 46 mm bridge over
+# the open cavity (the wedge fixes the case open side down) and sagged at the 0.16 profile's
+# 50 mm/s thin bridges (Charles, 2026-12-03). Slower, round (nozzle-thick) strands sag less in
+# PCTG, and a second bridge layer across the first stiffens the ceiling before the solid layers.
+CASE_SET = {
+    "bridge_speed": "25",
+    "thick_bridges": "1",
+    "enable_extra_bridge_layer": "external_bridge_only",
+    "bridge_flow": "0.95",
 }
 TPU_SET = {
     "nozzle_temperature": ["225"], "nozzle_temperature_initial_layer": ["225"],
@@ -226,8 +237,10 @@ def main() -> None:
     objects = []
     for (name, parts), (x, y) in zip(named, pos):
         lo = parts[0][1].bounds[0]
-        objects.append({"name": name, "at": (x - lo[0], y - lo[1]),
-                        "parts": [(pn, arrays(m), e) for pn, m, e in parts]})
+        obj = {"name": name, "at": (x - lo[0], y - lo[1]), "parts": [(pn, arrays(m), e) for pn, m, e in parts]}
+        if name.startswith("case + wedge"):
+            obj["settings"] = CASE_SET
+        objects.append(obj)
     out3mf = os.path.join(args.out, f"test_harness{args.phone}.3mf")
     multipart_3mf.write_plate(out3mf, objects)
     with zipfile.ZipFile(out3mf, "a", zipfile.ZIP_DEFLATED) as z:
