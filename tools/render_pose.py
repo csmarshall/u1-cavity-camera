@@ -27,6 +27,8 @@ kit.set_drop(-dz); kit.shift = s; kit.g.axis_Y = dy
 cp = kit.direct_params(vname)
 kit.half_w = cp.out_w / 2
 kit.spacer_t = kit.rail_y = args.spacer        # after the plate: its rail stays on the plate face
+if args.final and kit.is_shoe:
+    plate = kit.build_shoe_plate()             # the final's plate: one vertical rail
 lid = case.build_lid(cp)
 out = R + "/docs/renders"
 
@@ -48,12 +50,12 @@ if args.final:
     n_parts = len(L)
     tag = f"final_{a:g}_dy{dy:g}_dz{dz:g}_shift{s:g}" + (f"_spacer{args.spacer:g}" if args.spacer else "")
     sp_txt = f", {args.spacer:g} mm spacer (purple)" if args.spacer else ""
-    # Exploded along the rails (the slide-on direction, -X entry): plate, spacer, case + wedge apart
-    ex = [rp.Layer("plate", plate.translate((40, 0, 0)).val())]
+    # Exploded along the rails: each piece lifted off the one below (vertical foot-in-shoe joints)
+    ex = [rp.Layer("plate", plate.val())]
     if args.spacer:
-        ex.append(rp.Layer("mount", kit.build_spacer().translate((20, 0, 0)).val()))
-    ex.append(rp.Layer("base", kit.posed(kit.to_mount_frame(body, rot), a).val()))
-    rp.render_iso(ex, f"Joints, exploded along the rails{sp_txt}: one-way dovetail (45 deg hook on top, square bottom flank)",
+        ex.append(rp.Layer("mount", kit.build_spacer().translate((0, 0, 25)).val()))
+    ex.append(rp.Layer("base", kit.posed(kit.to_mount_frame(body, rot), a).translate((0, 0, 50 if args.spacer else 25)).val()))
+    rp.render_iso(ex, f"Joints, exploded up the rails{sp_txt}: vertical foot-in-shoe (slot closed at the top drops over the rail)",
                   out + f"/{tag}_joints_iso.png", elev=20, azim=-150)
     rp.render_section(L + keepouts(), "x", 0.0, f"Final mount {a:g} deg, dy {dy:g}, shift {s:g} mm, case {vname}:{rot}: "
                       f"centreline section (wedge built into the case){sp_txt}", out + f"/{tag}_section.png")
