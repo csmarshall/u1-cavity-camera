@@ -201,15 +201,22 @@ def main() -> None:
     clip.export(os.path.join(args.out, "cable_clip_vhb24.stl"))
     lid = load(f"{stl}/pose_lid_sidepY{args.phone}.stl")
     tpu = load(f"{stl}/pose_lid_sidepY{args.phone}_tpu.stl")
-    case_ = load(f"{stl}/pose_casewedge_sidepY_45deg_dy17.5_dz0_shift35{args.phone}.stl")
-    raised = load(f"{stl}/pose_casewedge_sidepY_45deg_dy22.5_dz3.5_shift35_spacer5{args.phone}.stl")
+    # The two finals as cad/u1_wedge_kit.py --pose [--spacer] names them (the pose is in the name)
+    import glob
+    def one(pattern: str) -> str:
+        hits = [h for h in glob.glob(f"{stl}/{pattern}") if args.phone or "iphone" not in os.path.basename(h)]
+        if len(hits) != 1:
+            raise RuntimeError(f"expected one {pattern} in stl/, found {hits}")
+        return hits[0]
+    case_ = load(one("pose_casewedge_sidepY_45deg_*_shift35" + (args.phone or "") + ".stl"))
+    raised = load(one("pose_casewedge_sidepY_45deg_*_spacer5" + (args.phone or "") + ".stl"))
     plate = load(f"{stl}/kit_wall_plate.stl")
     # The spacer set (KitParams.spacer_kit): they stack, so one each of 5 + 10 for the raised case and
     # another 5 + 10 to push either case further out
     kp = uk.KitParams()
     spacers = [(f"spacer {t:g} mm", load(f"{stl}/spacer_{t:g}mm.stl")) for t in kp.spacer_kit]
     named = [("case + wedge (no spacer)", [("case + wedge", case_, 1)]),
-             ("case + wedge (raised, needs >= 5 mm spacer)", [("case + wedge raised", raised, 1)]),
+             ("case + wedge (for a 5 mm spacer or more)", [("case + wedge raised", raised, 1)]),
              ("lid", [("lid (rigid)", lid, 1), ("hold-down pads (TPU)", tpu, 2)]),
              ("wall plate", [("wall plate", plate, 1)])] + \
             [(f"{n} #{i + 1}", [(n, m, 1)]) for i, (n, m) in enumerate(spacers)] + \

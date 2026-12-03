@@ -117,8 +117,17 @@ class KitParams:
     # drops over it, so the camera's weight seats every joint and the closed top is the stop.
     # "slide" = the one-way horizontal dovetail (7d5bd06); the cradle kit and slide test keep their own.
     final_joint: str = "shoe"
-    shoe_len: float = 16.0           # rail length up the face (engagement), centred on the plate
-    shoe_cap: float = 1.6            # closed top of each slot, resting on the rail's top end
+    # Every joint is the same pair (Charles, 2026-12-03: interchangeable, any slot drops onto any key):
+    # a key runs up the front of the piece behind (plate, spacer) and the piece in front (spacer, case
+    # + wedge) drops onto it with a slot closed at its top, open all the way down.
+    shoe_len: float = 8.0            # key length up the face (engagement), centred on the plate; 10 needed a
+                                     # 6 mm standoff whose drop put the case in the toolhead keep-out once spaced out
+    shoe_cap: float = 1.6            # closed top of each slot, resting on the key's top end
+    # The case's back wall passes under the plate, so a case lowered onto the key would hit it on the
+    # way down. A standoff between the wedge's long face and the case back (the case moved straight
+    # out along its lens axis) clears that path (Charles: fine, it puts the camera more into the
+    # cavity); standoff() finds the smallest that works, in standoff_step steps.
+    standoff_step: float = 0.5
     raise_step: float = 0.5          # resolution of the max_raise search
     screw_clear_d: float = 3.4
     screw_csk_d: float = 6.5         # M3 countersunk head, flush with the cradle floor top
@@ -398,29 +407,28 @@ class Kit:
 
     @property
     def is_shoe(self) -> bool:
-        """The final mount's vertical foot-in-shoe joints (not the cradle kit or the slide test)."""
+        """The final mount's vertical key-and-slot joints (not the cradle kit or the slide test)."""
         return self.half_w is not None and self.slide is None and self.kp.final_joint == "shoe"
 
     @property
     def shoe_z(self) -> Tuple[float, float]:
-        """(bottom, top) of the vertical rails, centred on the plate."""
+        """(bottom, top) of each key, centred on the plate."""
         return self.rail_c - self.kp.shoe_len / 2, self.rail_c + self.kp.shoe_len / 2
 
     @property
-    def shoe_piece_z(self) -> Tuple[float, float]:
-        """(bottom, top) of a piece hanging on a vertical rail: slot mouth at the rail's foot, closed cap above its top."""
-        rz0, rz1 = self.shoe_z
-        return rz0, rz1 + self.kp.rail_clear + self.kp.shoe_cap
+    def shoe_top(self) -> float:
+        """Top of a slotted piece: rail_clear over the key's top, then the shoe_cap that rests on it."""
+        return self.shoe_z[1] + self.kp.rail_clear + self.kp.shoe_cap
 
     @property
     def shoe_hw(self) -> float:
-        """Half-width of a piece around a vertical slot: the slot plus carrier_wall each side (wider than the case)."""
+        """Half-width of a slotted piece: the slot at its widest plus carrier_wall each side (wider than the case)."""
         kp = self.kp
         return max(self.wedge_hw, self.rail_top_w / 2 + kp.rail_clear / math.sin(math.radians(kp.rail_flank_deg))
                    + kp.carrier_wall)
 
     def vrail_profile(self, yb: float, grow: float = 0.0) -> List[Tuple[float, float]]:
-        """Vertical dovetail cross-section (x, y) standing on the face Y=yb, offset by `grow` normal to every face."""
+        """Key cross-section (x, y) standing on the face Y=yb (a dovetail widening outward), offset by `grow` normal to every face."""
         kp = self.kp
         th = math.radians(kp.rail_flank_deg)
         y0, y1 = yb - 1.0, yb + kp.rail_h + grow
@@ -431,30 +439,25 @@ class Kit:
         return cq.Workplane("XY", origin=(0, 0, z0)).polyline(prof).close().extrude(z1 - z0)
 
     def _vhull(self, ends: List[Tuple[float, float, float]]) -> cq.Workplane:
-        """Convex hull of vertical-rail profiles [(z, yb, grow), ...]: a taper along Z."""
+        """Convex hull of key profiles [(z, yb, grow), ...]: a taper along Z."""
         pts = [cq.Vector(x, y, z) for z, yb, grow in ends for x, y in self.vrail_profile(yb, grow)]
         return cq.Workplane().add(_convex_hull(pts))
 
-    def vrail(self, yb: float, grow: float = 0.0, tip: float = 0.0) -> cq.Workplane:
-        """Vertical rail on the face Y=yb over shoe_z, its top end tapered by `tip` so a slot drops on without catching."""
+    def vrail(self, yb: float) -> cq.Workplane:
+        """The key on the face Y=yb over shoe_z, its top end tapered by rail_tip so a slot drops on without catching."""
         rz0, rz1 = self.shoe_z
-        if tip <= 0:
-            return self._vprism(self.vrail_profile(yb, grow), rz0, rz1)
-        return self._vprism(self.vrail_profile(yb, grow), rz0, rz1 - tip + 0.01).union(
-            self._vhull([(rz1 - tip, yb, grow), (rz1, yb, grow - tip)]))
+        tip = self.kp.rail_tip
+        return self._vprism(self.vrail_profile(yb), rz0, rz1 - tip + 0.01).union(
+            self._vhull([(rz1 - tip, yb, 0.0), (rz1, yb, -tip)]))
 
-    def vslot(self, yb: float, z_mouth: float = None) -> cq.Workplane:
-        """Slot for the rail on Y=yb: the rail grown by rail_clear, open below, closed rail_clear above its top, mouth flared."""
-        kp = self.kp
-        rz0, rz1 = self.shoe_z
-        c, li = kp.rail_clear, kp.rail_lead_in
-        z_mouth = self.shoe_piece_z[0] if z_mouth is None else z_mouth
-        return self._vprism(self.vrail_profile(yb, c), z_mouth - 5.0, rz1 + c).union(
-            self._vhull([(z_mouth - 1.0, yb, c + li + 1.0), (z_mouth + li, yb, c)]))
+    def vslot(self, yb: float) -> cq.Workplane:
+        """The slot for the key on Y=yb: the key grown by rail_clear, closed rail_clear over its top, open all the way down."""
+        c = self.kp.rail_clear
+        return self._vprism(self.vrail_profile(yb, c), -200.0, self.shoe_z[1] + c)
 
     def build_shoe_plate(self) -> cq.Workplane:
-        """The final mount's wall plate: the plate slab with one vertical rail, centred."""
-        return self.g_plate_body().union(self.vrail(self.mp.plate_t, tip=self.kp.rail_tip))
+        """The final mount's wall plate: the plate slab with one key up its front, centred."""
+        return _clean(self.g_plate_body().union(self.vrail(self.mp.plate_t)))
 
     def build_spacer(self) -> cq.Workplane:
         """
@@ -465,11 +468,10 @@ class Kit:
         """
         kp, mp, w, s = self.kp, self.mp, self.wedge_hw, self.spacer_t
         if self.is_shoe:
-            # A slot on its back drops over the plate's rail; the same rail runs up its front
+            # Its slot drops onto the plate's key (or the spacer behind's); the same key runs up its front
             hx = self.shoe_hw
-            za0, za1 = self.shoe_piece_z
-            body = _box(-hx, hx, mp.plate_t, mp.plate_t + s, za0, za1).cut(self.vslot(mp.plate_t))
-            return _clean(body.union(self.vrail(mp.plate_t + s, tip=kp.rail_tip)))
+            body = _box(-hx, hx, mp.plate_t, mp.plate_t + s, self.shoe_z[0], self.shoe_top).cut(self.vslot(mp.plate_t))
+            return _clean(body.union(self.vrail(mp.plate_t + s)))
         za0, za1 = self.rail_c - self.rail_top_w / 2 - 2.0, self.rail_c + self.rail_top_w / 2 + 2.0
         xs = w + kp.rail_clear                      # the stop face, clear of the wedge's end as built
         x1 = xs + kp.stop_l
@@ -492,8 +494,15 @@ class Kit:
         Slide: standing on its +X (stop) end. Either way nothing overhangs but the rail tip's taper.
         """
         if self.is_shoe:
-            sp = sp.rotate((0, 0, 0), (1, 0, 0), 180)
-            return sp.translate((0, 0, -_exact_zmin(sp)))
+            # Upright (shoe's closed bottom on the bed) or upside down, whichever overhangs less
+            best = None
+            for r in (0, 180):
+                c = sp.rotate((0, 0, 0), (1, 0, 0), r)
+                c = c.translate((0, 0, -_exact_zmin(c)))
+                area = fm.overhang_area(c)
+                if best is None or area < best[0]:
+                    best = (area, c)
+            return best[1]
         sp = sp.rotate((0, 0, 0), (0, 1, 0), 90)
         return sp.translate((0, 0, -_exact_zmin(sp)))
 
@@ -617,13 +626,11 @@ class Kit:
         ya = mp.plate_t + self.spacer_t
         wa = w
         if self.is_shoe:
-            # Face A wraps the vertical slot: wider than the case (shoe_hw), as tall as a shoe piece;
-            # the hull then tapers to the case-wide pad
+            # Face A sits on the front of the shoe behind (plate's, or the last spacer's), as wide as
+            # a shoe and as tall as the channel; the hull then tapers to the case-wide pad. It reaches
+            # down to the plate's bottom edge: steepens the hull's underside (an overhang, case back up)
             wa = self.shoe_hw
-            za0, za1 = self.shoe_piece_z
-            # The root reaches down to the plate's bottom edge: steepens the hull's underside (it
-            # prints as an overhang, case back up), and the slot mouth just opens lower
-            za0 = 0.0
+            za0, za1 = 0.0, self.shoe_top
         a_pts = [cq.Vector(-wa, ya, za0), cq.Vector(wa, ya, za0), cq.Vector(wa, ya, za1), cq.Vector(-wa, ya, za1)]
         # Face B: pad on the cradle floor's outer plane around the upper key. Case -X
         # is up in portrait-below; pair corners by their world position: A's top edge
@@ -666,9 +673,10 @@ class Kit:
         # wedge out of the plate slab and the cover
         # Rail carrier: a solid block that wraps the dovetail with carrier_wall all round,
         # so shallow wedges (whose loft hugs the plate) still hold the rail
-        y_car = ya + kp.rail_h + kp.rail_clear + kp.carrier_wall
-        carrier = _box(-wa, wa, ya, y_car, za0, za1)
-        hull = hull.union(carrier)
+        if not self.is_shoe:
+            y_car = ya + kp.rail_h + kp.rail_clear + kp.carrier_wall
+            carrier = _box(-wa, wa, ya, y_car, za0, za1)
+            hull = hull.union(carrier)
         hull = hull.cut(_box(-500, 500, -100, ya, 0, mp.plate_h)).cut(g.to_world(g.cover()))
         hull = _clean(hull)
         if self.slide is not None:
@@ -687,7 +695,7 @@ class Kit:
                 prof = [(sgn * hw, fb + 0.01), (sgn * (hw + 300), fb - 300), (sgn * 600, fb - 300), (sgn * 600, fb + 0.01)]
                 side = cq.Workplane("YZ", origin=(-500, 0, 0)).polyline(prof).close().extrude(1000)
                 flare = side if flare is None else flare.union(side)
-            return _clean(hull.cut(self.vslot(ya, za0)).cut(past_back).cut(self.posed(flare, angle)))
+            return _clean(hull.cut(past_back).cut(self.posed(flare, angle)).cut(self.vslot(ya)))
         if self.half_w is not None:
             # Built into the case back: the hull and the rail slot, no angle label (Charles, 2026-11-30)
             return _clean(hull.cut(self.slot()))
@@ -1005,6 +1013,25 @@ def rail_coupon_files(kit: Kit) -> Dict[str, cq.Workplane]:
     return files
 
 
+def check_slot_on_key(kit: Kit, piece: cq.Workplane, yb: float, what: str, behind: cq.Workplane) -> None:
+    """
+    `piece` (its slot on the key standing on Y=yb, the front of `behind`: the plate or a spacer):
+      - the slot keeps rail_clear from the key all round (exact min distance);
+      - it can actually go on: lifted shoe_len + 2 mm straight up, clear of the key, the piece never
+        touches `behind` on the way down (checked every 1 mm), so it drops onto the key from above.
+    """
+    kp = kit.kp
+    gap = _min_dist(kit.vrail(yb), piece)
+    log.debug("Slot on key, %s at Y=%.2f: min gap %.3f mm (want %.3f)", what, yb, gap, kp.rail_clear)
+    if gap < kp.rail_clear - 1e-3:
+        raise RuntimeError(f"{what}: key-to-slot gap {gap:.3f} mm is under the {kp.rail_clear:.2f} mm clearance")
+    for i in range(int(kp.shoe_len + 2.0) + 1):
+        hit = _ivol(piece.translate((0, 0, float(i))), behind)
+        if hit > 1e-3:
+            raise RuntimeError(f"{what} cannot drop onto its key: blocked {i} mm above seated ({hit:.3f} mm^3)")
+    log.debug("Slot on key, %s: drops on from %.0f mm above, path clear", what, kp.shoe_len + 2.0)
+
+
 def check_pose(kit: Kit, a: float, wedge: cq.Workplane, plate: cq.Workplane,
                held: List[Tuple[str, cq.Workplane]],
                envelopes: List[Tuple[str, cq.Workplane]] = ()) -> None:
@@ -1043,20 +1070,8 @@ def check_pose(kit: Kit, a: float, wedge: cq.Workplane, plate: cq.Workplane,
         if _ivol(wedge, k) > 1e-3:
             raise RuntimeError(f"{a:.0f} deg wedge runs into the {kname}")
     if kit.is_shoe:
-        # The wedge hangs on a vertical rail (the plate's, or the spacer's front): clear all round,
-        # and the rail sits inside the wedge's slot over its whole length
-        yb = kit.mp.plate_t + kit.spacer_t
-        rail = kit.vrail(yb)
-        gap = _min_dist(rail, wedge)
-        log.debug("Shoe, %.0f deg wedge on the rail at Y=%.1f: min gap %.3f mm (want %.3f)", a, yb, gap, kp.rail_clear)
-        if gap < kp.rail_clear - 1e-3:
-            raise RuntimeError(f"{a:.0f} deg wedge: rail-to-slot gap {gap:.3f} mm is under {kp.rail_clear:.2f}")
-        try:
-            uncovered = _vol(rail.cut(wedge.union(kit.vslot(yb))))
-        except ValueError:
-            uncovered = 0.0
-        if uncovered > 0.01 * _vol(rail):
-            raise RuntimeError(f"{a:.0f} deg wedge does not surround the rail")
+        check_slot_on_key(kit, wedge, kit.mp.plate_t + kit.spacer_t, f"{a:.0f} deg wedge",
+                          kit.build_spacer() if kit.spacer_t else plate)
         return
     # The slot must be fully enclosed by wedge material around the rail
     rail_env = kit.rail(x0=-kit.wedge_hw, x1=kit.wedge_hw)
@@ -1179,6 +1194,48 @@ def check_stacks(kit: Kit, angle: float, base_spacer: float, held: List[Tuple[st
     return ok
 
 
+def standoff(kit: Kit, pose: Tuple[float, float, float, float], vname: str, rot: int,
+             spacer: float) -> float:
+    """
+    Smallest standoff (standoff_step steps) between the wedge's long face and the case back that
+    lets the case + lid drop onto the key from shoe_len + 2 mm above without touching the plate or
+    the spacer: the case moves straight out along its lens axis, (dy, dz) += n * (cos a, -sin a).
+    """
+    kp = kit.kp
+    a, dy, dz, sh = pose
+    kit.slide, kit.shift = None, sh
+    p = kit.direct_params(vname)
+    kit.half_w = p.out_w / 2
+    kit.spacer_t = kit.rail_y = spacer
+    behind = kit.build_shoe_plate()
+    if spacer:
+        behind = behind.union(kit.build_spacer())
+    held = [kit.to_mount_frame(x, rot) for x in (kit.build_direct_base(vname), case.build_lid(p))]
+    ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
+    n = 0.0
+    while n <= 40.0:
+        kit.g.axis_Y = dy + n * ca
+        kit.set_drop(-(dz - n * sa))
+        posed = [kit.posed(h, a) for h in held]
+        if all(_ivol(q.translate((0, 0, float(t))), behind) < 1e-3
+               for q in posed for t in range(int(kp.shoe_len + 2.0) + 1)):
+            log.info("Standoff %.1f mm lets the case drop onto a %.0f mm key (spacer %g)", n, kp.shoe_len, spacer)
+            return n
+        n += kp.standoff_step
+    raise RuntimeError("no standoff up to 40 mm lets the case drop onto its key")
+
+
+def final_pose(kit: Kit, vname: str, rot: int, spacer: float) -> Tuple[Tuple[float, float, float, float], float]:
+    """(pose, standoff) of the final: chosen pose, out + up by the spacer, then the standoff (key-and-slot joints)."""
+    pose = spacer_pose(kit, kit.kp.chosen_pose, vname, rot, spacer)
+    if kit.kp.final_joint != "shoe":
+        return pose, 0.0
+    n = standoff(kit, pose, vname, rot, spacer)
+    a, dy, dz, sh = pose
+    ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
+    return (a, round(dy + n * ca, 2), round(dz - n * sa, 2), sh), n
+
+
 def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz: float, shift: float,
                       vname: str, rot: int, out: str, spacer: float = 0.0) -> List[str]:
     """
@@ -1246,12 +1303,13 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
             raise RuntimeError("spacer is not a single valid solid")
         # Its back on the plate's rail: the same clearance all round as the wedge on the spacer
         if kit.is_shoe:
-            plate_rail = kit.vrail(kit.mp.plate_t)
+            check_slot_on_key(kit, sp, kit.mp.plate_t, "spacer", plate)
+            plate_rail = None
         else:
             kit.rail_y = 0.0                     # the plate's own rail, through the spacer's length
             plate_rail = kit.rail(x0=-kit.wedge_hw - 2.0, x1=kit.wedge_hw + kp.rail_clear + kp.stop_l + 2.0)
             kit.rail_y = spacer
-        gap = _min_dist(plate_rail, sp)
+        gap = _min_dist(plate_rail, sp) if plate_rail is not None else kp.rail_clear
         log.debug("Spacer on the plate rail: min gap %.3f mm (want %.3f)", gap, kp.rail_clear)
         if gap < kp.rail_clear - 1e-3:
             raise RuntimeError(f"spacer-to-plate-rail gap {gap:.3f} mm is under the {kp.rail_clear:.2f} mm clearance")
@@ -1277,6 +1335,11 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
              # TPU pads in the lid's own print frame: load both STLs as one object, TPU on this part
              f"pose_lid_{vtag}{ptag}_tpu.stl": case.print_lid(p, pads),
              "kit_wall_plate.stl": Kit.print_back_down(plate, 0.0)}
+    if kit.is_shoe:
+        # The whole case + wedge (not just the wedge) drops onto its key without touching what is behind
+        behind = plate.union(kit.build_spacer()) if spacer else plate
+        check_slot_on_key(kit, kit.posed(kit.to_mount_frame(body, rot), angle), kit.mp.plate_t + spacer,
+                          "case + wedge", behind)
     # Every stack the printed spacer set makes, on this case (the raised case needs its own spacer)
     fits = check_stacks(kit, angle, spacer, [("case", kit.to_mount_frame(case.build_size_mockup(p), rot)),
                                              ("lid", kit.to_mount_frame(lid, rot)),
@@ -1531,6 +1594,13 @@ def main() -> None:
         vname, rot = args.case.rsplit(":", 1)
         if vname not in kit.variants or rot not in ("0", "180"):
             raise SystemExit(f"--case must be one of {list(kit.variants)} with :0 or :180, got {args.case}")
+        if args.pose is not None and not args.pose and kp.final_joint == "shoe":
+            # Bare --pose: the chosen pose (+ spacer) plus the standoff the key-and-slot joint needs
+            pose, n = final_pose(kit, vname, int(rot), args.spacer)
+            log.info("Final pose %s (spacer %g, standoff %.1f)", pose, args.spacer, n)
+            kit.spacer_t = kit.rail_y = 0.0
+            build(kit, plate, *pose, vname=vname, rot=int(rot), out=args.out, spacer=args.spacer)
+            return
         if args.spacer and args.pose is not None:
             # Out by the spacer, then up as far as the gap under the plate and the window allow
             pose = spacer_pose(kit, pose, vname, int(rot), args.spacer)
@@ -1641,7 +1711,7 @@ def explorer_block(kit: Kit, names: Dict[str, str], out_dir: str) -> dict:
     # (Charles, 2026-12-03), each a world-fixed wedge (+ spacer) at its own pose
     picks, final_plate = [], names["plate"]
     for sp in (0.0, kp.spacer_variant_t):
-        a1, dy1, dz1, s1 = spacer_pose(kit, kp.chosen_pose, cv, int(crot), sp)
+        (a1, dy1, dz1, s1), _ = final_pose(kit, cv, int(crot), sp)
         kit.slide = None
         kit.set_drop(-dz1)
         kit.shift, g.axis_Y = s1, dy1
