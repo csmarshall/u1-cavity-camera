@@ -1,7 +1,8 @@
 """
-One ready-to-print Snapmaker Orca project for the overnight test print (Charles, 2026-12-03):
-the final case + wedge, the two-material lid (rigid + TPU comb pads), the wall plate and N cable
-clips for dressing the camera cable inside the enclosure, with the print settings baked in.
+One ready-to-print Snapmaker Orca project for the test print (Charles, 2026-12-03): both final
+cases (wedge straight on the plate, and the raised one for a spacer), the two-material lid (rigid
++ TPU comb pads), the wall plate, the stackable spacer set (KitParams.spacer_kit) and N cable clips
+for dressing the camera cable inside the enclosure, with the print settings baked in.
 
 The cable clip is a downloaded STL (passed with --clip, not committed: its licence is unknown).
 Its base gets a VHB pad: tape_w across the cable (Charles's roll of 0.94 in VHB = 24 mm) so a
@@ -33,6 +34,7 @@ R = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path[:0] = [R + "/cad", R + "/tools"]
 import multipart_3mf  # noqa: E402
 import orca_presets as op  # noqa: E402
+import u1_wedge_kit as uk  # noqa: E402
 
 log = logging.getLogger("test_harness_plate")
 
@@ -200,10 +202,17 @@ def main() -> None:
     lid = load(f"{stl}/pose_lid_sidepY{args.phone}.stl")
     tpu = load(f"{stl}/pose_lid_sidepY{args.phone}_tpu.stl")
     case_ = load(f"{stl}/pose_casewedge_sidepY_45deg_dy17.5_dz0_shift35{args.phone}.stl")
+    raised = load(f"{stl}/pose_casewedge_sidepY_45deg_dy22.5_dz3.5_shift35_spacer5{args.phone}.stl")
     plate = load(f"{stl}/kit_wall_plate.stl")
-    named = [("case + wedge", [("case + wedge", case_, 1)]),
+    # The spacer set (KitParams.spacer_kit): they stack, so one each of 5 + 10 for the raised case and
+    # another 5 + 10 to push either case further out
+    kp = uk.KitParams()
+    spacers = [(f"spacer {t:g} mm", load(f"{stl}/spacer_{t:g}mm.stl")) for t in kp.spacer_kit]
+    named = [("case + wedge (no spacer)", [("case + wedge", case_, 1)]),
+             ("case + wedge (raised, needs >= 5 mm spacer)", [("case + wedge raised", raised, 1)]),
              ("lid", [("lid (rigid)", lid, 1), ("hold-down pads (TPU)", tpu, 2)]),
              ("wall plate", [("wall plate", plate, 1)])] + \
+            [(f"{n} #{i + 1}", [(n, m, 1)]) for i, (n, m) in enumerate(spacers)] + \
             [(f"cable clip {i + 1}", [("cable clip", clip, 1)]) for i in range(args.clips)]
     # Each object's parts share its frame; place by the first part's footprint (the lid's covers its pads)
     pos = layout([parts[0][1] for _, parts in named])

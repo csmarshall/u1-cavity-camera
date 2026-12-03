@@ -107,6 +107,10 @@ class KitParams:
     # (Kit.max_raise works out how far; the removable window's keep-out stops it a few mm up).
     # --spacer builds that variant; 0 = the wedge straight on the plate.
     spacer_variant_t: float = 5.0
+    # The printed spacer set (Charles, 2026-12-03): spacers stack (same slot behind, same rail in
+    # front), so extra ones push the camera straight out at the same height, e.g. if the 45 deg view
+    # shows too much foreground at the bottom. Every stack total from this set is checked.
+    spacer_kit: Tuple[float, ...] = (5.0, 10.0, 5.0, 10.0)
     # Final-mount joints (Charles, 2026-12-03): plate, spacer and case + wedge are assembled and test-fitted
     # on the bench, then the whole stack goes up in one go (VHB on the plate's back). Each joint is a
     # vertical foot in a shoe: a dovetail rail running up the face, and a slot closed at its top that
@@ -1146,6 +1150,35 @@ def spacer_pose(kit: Kit, pose: Tuple[float, float, float, float], vname: str, r
     return (a, dy + spacer, dz + up, sh)
 
 
+def stack_totals(kit: Kit) -> List[float]:
+    """Every spacer-stack thickness the printed set (KitParams.spacer_kit) can make, 0 included."""
+    from itertools import combinations
+    ks = kit.kp.spacer_kit
+    return sorted({round(sum(c), 3) for r in range(len(ks) + 1) for c in combinations(ks, r)})
+
+
+def check_stacks(kit: Kit, angle: float, base_spacer: float, held: List[Tuple[str, cq.Workplane]],
+                 wedge: cq.Workplane) -> List[float]:
+    """
+    The case built for `base_spacer` with more spacers stacked behind it: the whole case + wedge
+    + lid moves straight out by (total - base_spacer). Checks each stack total from the printed
+    set (>= base_spacer) against the cover, toolhead and window, and returns the totals that fit.
+    """
+    g = kit.g
+    keep = [("cover", g.to_world(g.cover())), ("toolhead keep-out", kit.toolhead()), ("window", kit.window())]
+    posed = [(n, kit.posed(p, angle)) for n, p in held] + [("wedge", wedge)]
+    ok = []
+    for total in stack_totals(kit):
+        if total < base_spacer:
+            continue
+        extra = total - base_spacer
+        hits = [f"{n} x {k}" for n, p in posed for k, o in keep if _ivol(p.translate((0, extra, 0)), o) > 1e-3]
+        log.info("Spacer stack %g mm on the case built for %g: %s", total, base_spacer, "; ".join(hits) or "clear")
+        if not hits:
+            ok.append(total)
+    return ok
+
+
 def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz: float, shift: float,
                       vname: str, rot: int, out: str, spacer: float = 0.0) -> List[str]:
     """
@@ -1244,8 +1277,22 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
              # TPU pads in the lid's own print frame: load both STLs as one object, TPU on this part
              f"pose_lid_{vtag}{ptag}_tpu.stl": case.print_lid(p, pads),
              "kit_wall_plate.stl": Kit.print_back_down(plate, 0.0)}
-    if spacer:
-        files[f"spacer_{spacer:g}mm.stl"] = printables["spacer"][0]
+    # Every stack the printed spacer set makes, on this case (the raised case needs its own spacer)
+    fits = check_stacks(kit, angle, spacer, [("case", kit.to_mount_frame(case.build_size_mockup(p), rot)),
+                                             ("lid", kit.to_mount_frame(lid, rot)),
+                                             ("lens protector", kit.to_mount_frame(case.mock_protector(p), rot))], wedge)
+    log.info("Spacer stacks that fit this case: %s mm", ", ".join(f"{t:g}" for t in fits))
+    for t in sorted(set(kp.spacer_kit)):
+        keep_t = kit.spacer_t
+        kit.spacer_t = t
+        sp_t = kit.print_spacer(kit.build_spacer())
+        kit.spacer_t = keep_t
+        if len(sp_t.solids().vals()) != 1 or not sp_t.val().isValid() or abs(_exact_zmin(sp_t)) > 1e-3:
+            raise RuntimeError(f"{t:g} mm spacer is not a single valid solid on the bed")
+        area = fm.overhang_area(sp_t)
+        if area > kp.max_overhang_area:
+            raise RuntimeError(f"{t:g} mm spacer: {area:.0f} mm^2 of >45 deg overhang")
+        files[f"spacer_{t:g}mm.stl"] = sp_t
     # The viewer's "Case only" view shows the final too (assembled, case frame)
     view_files = {"view_base.stl": body, "view_lid.stl": lid, "view_tpu.stl": pads, "view_module.stl": case.mock_module(p),
                   "view_protector.stl": case.mock_protector(p)}
