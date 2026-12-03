@@ -48,6 +48,12 @@ PART_COLOURS = {"base": "#4f81bd", "lid": "#e0a040", "module": "#59a14f", "mount
                 "bolt + nut": "#c8b020"}
 
 
+def _crop_ledge(p):
+    """Box round the lid's +Y hold-down ledge, board top to lid underside, for close-up sections."""
+    x0, x1 = p.ledge_xs[0][0] - 1, p.ledge_xs[-1][1] + 1
+    return case._box(x0, x1, 0, p.cav_w / 2 + 3, p.z_pcb_bottom - 0.5, p.base_h + p.lid_t + 0.5)
+
+
 @dataclass
 class Layer:
     """One part to draw: its solid, a legend name and an alpha."""
@@ -286,6 +292,14 @@ def views(p: case.Params, base_part: cq.Workplane = None) -> Dict[str, Callable[
             asm + [Layer("TPU pad", case.build_tpu_pads(p).val())], "x", (p.ledge_xs[0][0] + p.ledge_xs[0][1]) / 2,
             f"Hold-down: rigid ledges stop {p.tpu_pad_h:g} mm above the board, co-printed TPU pads squeeze "
             f"{p.tpu_preload:g} mm onto its edges", out),
+        # Along the +Y ledge band's centre, cropped to the ledge: TPU necks + spine locked under the
+        # rigid bridges, comb blades leaning along the ledge onto the board
+        "section_tpu_anchor": lambda out: render_section(
+            [Layer(l.name, l.shape.intersect(_crop_ledge(p).val()), l.alpha) for l in asm]
+            + [Layer("TPU pad", case.build_tpu_pads(p).intersect(_crop_ledge(p)).val())], "y",
+            sum(case._ledge_band(p, 1)) / 2,
+            "TPU pad anchor, along the ledge: TPU necks + spine run under rigid bridges (holds with no "
+            f"adhesion), {p.tpu_pad_style} pad onto the board", out),
         "section_lens_long": lambda out: render_section(
             asm, "y", p.lens_y, f"Lens, along the case: lid cut straight through at r={p.lens_clear_r:.1f}, ledges stop there", out),
         "lid_label_underside": lambda out: render_iso(

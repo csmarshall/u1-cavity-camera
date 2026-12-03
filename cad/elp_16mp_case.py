@@ -199,9 +199,28 @@ class Params:
     # tpu_pad_h (the rigid ledge would touch it).
     tpu_pad_h: float = 3.0       # rigid ledge stops this far above the board top
     tpu_preload: float = 0.3     # pad reaches this far past the board top (compression)
-    tpu_key_w: float = 0.8       # dovetail key from the pad up into the ledge: width at the ledge tip
-    tpu_key_w_in: float = 1.2    # ... widening to this inside the ledge, so the TPU cannot pull out
-    tpu_key_h: float = 1.0
+    # Mechanical anchor, so the pad holds whatever rigid filament it is printed against (Charles,
+    # 2026-12-03: other people will print it; TPU barely bonds to some shells). Co-printing goes
+    # layer by layer, so the TPU can run under rigid material: a "rivet chain" of TPU necks rises
+    # from the pad through the ledge tip into a TPU spine running along inside the ledge. The rigid
+    # bridges between the necks sit under the spine, so the pad cannot pull off, and the necks stop
+    # it sliding along the ledge, even with zero adhesion. Rigid walls either side of the anchor
+    # stay >= tpu_anchor_wall_min (1.5 lines at 0.4 nozzle; they carry the pull in tension along
+    # the whole run, not as a thin flexure).
+    tpu_anchor_w: float = 0.8        # neck and spine width (across the ledge, Y): two TPU lines
+    tpu_neck_l: float = 1.6          # neck length along the ledge (X)
+    tpu_neck_h: float = 0.8          # neck height = rigid bridge thickness over the spine
+    tpu_spine_h: float = 0.8         # spine height inside the ledge
+    tpu_anchor_pitch: float = 4.0    # neck spacing along the ledge
+    tpu_anchor_end: float = 1.0      # rigid left between the spine and each run end
+    tpu_anchor_wall_min: float = 0.6
+    # Pad shape (Charles picked C from the coupon, 2026-12-03): "comb" = a thin TPU base under the
+    # ledge carrying blades that lean 45 deg along the ledge, each bending over a part on its own
+    # (95A TPU is too stiff solid); "solid" = the old full-height block.
+    tpu_pad_style: str = "comb"
+    comb_base_t: float = 0.6         # TPU base under the ledge tip, carrying the necks and blades
+    comb_blade_t: float = 0.8        # blade thickness (normal to its face): two TPU lines
+    comb_pitch: float = 2.4          # blade spacing along the ledge
     # The board's connector (white 4-pin, top side, at the cable end): the pads stop short of it.
     # Photo estimate of the plug body along the board, ASSUMED until measured.
     connector_l: float = 6.0
@@ -595,6 +614,15 @@ def validate(p: Params) -> None:
         raise ValueError(f"lens window ({outer_d:.2f} mm) too wide for a {p.out_w:.1f} mm lid")
     if not p.ledge_xs:
         raise ValueError("no room for the lid's hold-down ledges beside the lens block")
+    band = p.ledge_w + p.ledge_gusset
+    if (band - p.tpu_anchor_w) / 2 < p.tpu_anchor_wall_min - 1e-6:
+        raise ValueError(f"TPU anchor ({p.tpu_anchor_w} mm) leaves under {p.tpu_anchor_wall_min} mm of ledge wall")
+    if p.tpu_neck_h + p.tpu_spine_h > (p.base_h - p.z_pcb_top - p.tpu_pad_h) - min_web:
+        raise ValueError("TPU anchor too tall for the ledge")
+    if p.tpu_pad_style not in ("comb", "solid"):
+        raise ValueError("tpu_pad_style must be 'comb' or 'solid'")
+    if p.tpu_pad_style == "comb" and p.comb_pitch - p.comb_blade_t * math.sqrt(2) < 0.4:
+        raise ValueError("comb blades closer than one line: they would print as a solid block")
     if p.model_label:
         for part in ("lid", "case"):
             _, half, _, _ = label_zone(p, part)
@@ -924,18 +952,58 @@ def _ledge_band(p: Params, side: int):
     return y_wall, y_wall - side * (p.ledge_w + p.ledge_gusset)
 
 
-def _tpu_key(p: Params, yc: float, x0: float, x1: float, z_pad: float) -> cq.Workplane:
-    """Dovetail key along X: tpu_key_w wide at the ledge tip (z_pad), tpu_key_w_in at tpu_key_h inside."""
-    a, b = p.tpu_key_w / 2, p.tpu_key_w_in / 2
-    prof = [(yc - a, z_pad - 0.01), (yc + a, z_pad - 0.01), (yc + b, z_pad + p.tpu_key_h), (yc - b, z_pad + p.tpu_key_h)]
-    return cq.Workplane("YZ", origin=(x0, 0, 0)).polyline(prof).close().extrude(x1 - x0)
+def _tpu_anchor(p: Params, yc: float, x0: float, x1: float, z_pad: float, up: int = 1) -> cq.Workplane:
+    """
+    TPU rivet chain for a pad whose top face is z_pad under a rigid ledge run x0..x1 (centred on yc):
+    necks tpu_neck_h tall through the ledge tip, joined by a spine above them. up = +1 when the
+    ledge is above the pad (lid frame), -1 when below (the coupon as printed). Cut it from the
+    ledge and union it to the pad.
+    """
+    xs0, xs1 = x0 + p.tpu_anchor_end, x1 - p.tpu_anchor_end
+    span = xs1 - xs0
+    n = int((span - p.tpu_neck_l) // p.tpu_anchor_pitch) + 1
+    if n < 2:
+        raise ValueError(f"ledge run {x1 - x0:.1f} mm too short for two TPU anchor necks")
+    lead = (span - p.tpu_neck_l - (n - 1) * p.tpu_anchor_pitch) / 2     # centre the necks on the spine
+    a = p.tpu_anchor_w / 2
+    zr = lambda z0, h: (z_pad + up * z0, z_pad + up * (z0 + h))
+    out = None
+    for i in range(n):
+        xn = xs0 + lead + i * p.tpu_anchor_pitch
+        za, zb = zr(-0.01, p.tpu_neck_h + 0.02)
+        neck = _box(xn, xn + p.tpu_neck_l, yc - a, yc + a, min(za, zb), max(za, zb))
+        out = neck if out is None else out.union(neck)
+    za, zb = zr(p.tpu_neck_h, p.tpu_spine_h)
+    return out.union(_box(xs0, xs1, yc - a, yc + a, min(za, zb), max(za, zb)))
+
+
+def _tpu_pad_body(p: Params, x0: float, x1: float, y_a: float, y_b: float, z_pad: float, z_tip: float) -> cq.Workplane:
+    """
+    One pad (without its anchor) between the ledge tip z_pad and the tip z_tip, across y_a..y_b,
+    along x0..x1, in p.tpu_pad_style. Works either way up (z_tip below or above z_pad).
+    """
+    lo, hi = min(y_a, y_b), max(y_a, y_b)
+    if p.tpu_pad_style == "solid":
+        return _box(x0, x1, lo, hi, min(z_pad, z_tip), max(z_pad, z_tip))
+    d = 1 if z_tip < z_pad else -1                  # +1: blades hang down from the ledge
+    z_base = z_pad - d * p.comb_base_t
+    pad = _box(x0, x1, lo, hi, min(z_pad, z_base), max(z_pad, z_base))
+    h = abs(z_base - z_tip)                         # blade height = its run along X at 45 deg
+    w = p.comb_blade_t * math.sqrt(2)               # blade width along X (a 45 deg cut)
+    n = int((x1 - x0 - h - w) // p.comb_pitch) + 1
+    for b in range(n):
+        xb = x0 + b * p.comb_pitch
+        prof = [(xb, z_base + d * 0.01), (xb + w, z_base + d * 0.01), (xb + w + h, z_tip), (xb + h, z_tip)]
+        pad = pad.union(cq.Workplane("XZ", origin=(0, hi, 0)).polyline(prof).close().extrude(hi - lo))
+    return pad
 
 
 def build_ledges(p: Params) -> cq.Workplane:
     """
     Rigid hold-down ledges hanging from the lid along both long cavity walls, ledge_gap off the wall,
     ledge_w + ledge_gusset thick, stopping tpu_pad_h above the board (the TPU pads go the rest of
-    the way) with a slot along the tip for the pad's key. Extruded along X over each run in ledge_xs.
+    the way), with the pads' TPU anchors (_tpu_anchor) cut out of the tip. Extruded along X over each
+    run in ledge_xs.
     """
     z0, z_pad = p.base_h, p.z_pcb_top + p.tpu_pad_h
     out = None
@@ -944,7 +1012,7 @@ def build_ledges(p: Params) -> cq.Workplane:
         yc = (y_wall + y_in) / 2
         for x0, x1 in p.ledge_xs:
             run = _box(x0, x1, y_wall, y_in, z_pad, z0 + 0.01)
-            run = run.cut(_tpu_key(p, yc, x0 - 1, x1 + 1, z_pad))
+            run = run.cut(_tpu_anchor(p, yc, x0, x1, z_pad))
             out = run if out is None else out.union(run)
     log.debug("Ledges: rigid %.2f mm, %.1f mm thick, stop %.1f mm above the board; runs %s", z0 - z_pad,
               p.ledge_w + p.ledge_gusset, p.tpu_pad_h, p.ledge_xs)
@@ -954,8 +1022,8 @@ def build_ledges(p: Params) -> cq.Workplane:
 def build_tpu_pads(p: Params) -> cq.Workplane:
     """
     The TPU hold-down pads (a second part of the lid, printed in TPU in the same job): under each
-    ledge run, the band's width, from the ledge down to tpu_preload past the board top, with a key
-    up into the ledge's slot. Assembled position, case frame.
+    ledge run, the band's width, from the ledge down to tpu_preload past the board top (a comb by
+    default, see tpu_pad_style), anchored up into the ledge. Assembled position, case frame.
     """
     z_pad, z_bot = p.z_pcb_top + p.tpu_pad_h, p.z_pcb_top - p.tpu_preload
     out = None
@@ -963,7 +1031,7 @@ def build_tpu_pads(p: Params) -> cq.Workplane:
         y_wall, y_in = _ledge_band(p, side)
         yc = (y_wall + y_in) / 2
         for x0, x1 in p.ledge_xs:
-            pad = _box(x0, x1, y_wall, y_in, z_bot, z_pad).union(_tpu_key(p, yc, x0, x1, z_pad))
+            pad = _tpu_pad_body(p, x0, x1, y_wall, y_in, z_pad, z_bot).union(_tpu_anchor(p, yc, x0, x1, z_pad))
             out = pad if out is None else out.union(pad)
     return out
 
@@ -1139,6 +1207,14 @@ def self_check(p: Params, base: cq.Workplane, lid: cq.Workplane) -> None:
     checks["TPU pads vs lid"] = pads.intersect(lid)
     checks["TPU pads vs camera module (above the board)"] = pads.intersect(module.cut(pcb))
     checks["TPU pads vs base"] = pads.intersect(base)
+    # Interlock: nudged 0.3 mm off the board (-Z, the pull-off direction), along the ledge (+-X) or
+    # across it (+-Y), the pads must run into the rigid lid. A pad held only by adhesion fails -Z.
+    # Proves translation is blocked; says nothing about tear strength.
+    for d in [(0, 0, -0.3), (0.3, 0, 0), (-0.3, 0, 0), (0, 0.3, 0), (0, -0.3, 0)]:
+        hit = sum(s_.Volume() for s_ in pads.translate(d).intersect(lid).solids().vals())
+        log.debug("TPU pads nudged %s: %.3f mm^3 into the lid", d, hit)
+        if hit < 1e-3:
+            raise RuntimeError(f"TPU pads are not interlocked: free to move {d}")
     pressed = sum(s_.Volume() for s_ in pads.intersect(pcb).solids().vals())
     log.debug("TPU pads press %.2f mm^3 into the board (preload %.2f mm)", pressed, p.tpu_preload)
     if pressed <= 0:
