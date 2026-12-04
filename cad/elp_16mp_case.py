@@ -198,7 +198,8 @@ class Params:
     # over the edge parts. ASSUMED: no part within the ledge width of an edge is taller than
     # tpu_pad_h (the rigid ledge would touch it).
     tpu_pad_h: float = 3.0       # rigid ledge stops this far above the board top
-    tpu_preload: float = 0.3     # pad reaches this far past the board top (compression)
+    # 0.3 was too much: the printed fingers had to be trimmed to seat the lid (Charles, 2026-12-04)
+    tpu_preload: float = 0.1     # pad reaches this far past the board top (compression)
     # Mechanical anchor, so the pad holds whatever rigid filament it is printed against (Charles,
     # 2026-12-03: other people will print it; TPU barely bonds to some shells). Co-printing goes
     # layer by layer, so the TPU can run under rigid material: a "rivet chain" of TPU necks rises
@@ -220,7 +221,7 @@ class Params:
     tpu_pad_style: str = "comb"
     comb_base_t: float = 0.6         # TPU base under the ledge tip, carrying the necks and blades
     comb_blade_t: float = 0.8        # blade thickness (normal to its face): two TPU lines
-    comb_pitch: float = 2.4          # blade spacing along the ledge
+    comb_pitch: float = 4.8          # blade spacing along the ledge; 2.4 was too stiff and crowded (Charles, 2026-12-04: half the fingers)
     # The board's connector (white 4-pin, top side, at the cable end): the pads stop short of it.
     # Photo estimate of the plug body along the board, ASSUMED until measured.
     connector_l: float = 6.0
