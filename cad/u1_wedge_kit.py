@@ -119,10 +119,20 @@ class KitParams:
     final_joint: str = "shoe"
     # Every joint is the same pair (Charles, 2026-12-03: interchangeable, any slot drops onto any key):
     # a key runs up the front of the piece behind (plate, spacer) and the piece in front (spacer, case
-    # + wedge) drops onto it with a slot closed at its top, open all the way down.
+    # + wedge) drops onto it with a slot closed at its top, a lipless U below its dovetail (see shoe_entry_lift).
     shoe_len: float = 8.0            # key length up the face (engagement), centred on the plate; 10 needed a
                                      # 6 mm standoff whose drop put the case in the toolhead keep-out once spaced out
     shoe_cap: float = 1.6            # closed top of each slot, resting on the key's top end
+    # Below its dovetail the slot is a plain U with no lips (Charles, 2026-12-04). The case's back
+    # wall closes the slot's open bottom and runs under the plate, so a straight drop from clear
+    # above can never work. Instead: lift the piece one key length (shoe_entry_lift), push it
+    # straight in so the key sits in the U, then drop it so the key rides up into the dovetail
+    # to the closed top. shoe_entry_step is the step the assembly-path checks move in.
+    shoe_entry_lift: float = 9.5     # >= shoe_len + 2 * rail_clear: the key is below the dovetail lips
+    shoe_entry_step: float = 0.5
+    # Slack on that path: every point is also checked this much higher, since a hand-held part
+    # wanders (the first build only cleared at exactly zero and its plate edge rubbed the case back)
+    shoe_path_margin: float = 1.0
     # The case's back wall passes under the plate, so a case lowered onto the key would hit it on the
     # way down. A standoff between the wedge's long face and the case back (the case moved straight
     # out along its lens axis) clears that path (Charles: fine, it puts the camera more into the
@@ -451,9 +461,34 @@ class Kit:
             self._vhull([(rz1 - tip, yb, 0.0), (rz1, yb, -tip)]))
 
     def vslot(self, yb: float) -> cq.Workplane:
-        """The slot for the key on Y=yb: the key grown by rail_clear, closed rail_clear over its top, open all the way down."""
+        """
+        The slot for the key on Y=yb: the key grown by rail_clear, closed rail_clear over its top,
+        dovetailed down to rail_clear under the key's bottom, and below that a lipless U (as wide
+        as the dovetail at its widest) open to the face and all the way down, so the key goes in
+        sideways at the entry lift.
+        """
         c = self.kp.rail_clear
-        return self._vprism(self.vrail_profile(yb, c), -200.0, self.shoe_z[1] + c)
+        prof = self.vrail_profile(yb, c)
+        z_dov = self.shoe_z[0] - c
+        hx = max(abs(x) for x, _ in prof)
+        ys = [y for _, y in prof]
+        u = _box(-hx, hx, min(ys), max(ys), -200.0, z_dov + 0.01)
+        return self._vprism(prof, z_dov, self.shoe_z[1] + c).union(u)
+
+    def entry_path(self) -> List[Tuple[float, float]]:
+        """
+        (dy, dz) offsets of a slotted piece on its way onto the key, ending seated at (0, 0): held
+        shoe_entry_lift up and rail_h + rail_clear + 1 mm out from the face, pushed straight in,
+        then dropped. Every step is shoe_entry_step, and every point again shoe_path_margin higher.
+        """
+        kp = self.kp
+        if kp.shoe_entry_lift < kp.shoe_len + 2 * kp.rail_clear - 1e-6:
+            raise ValueError(f"shoe_entry_lift {kp.shoe_entry_lift} leaves the key under the dovetail lips")
+        st, out, up = kp.shoe_entry_step, kp.rail_h + kp.rail_clear + 1.0, kp.shoe_entry_lift
+        n_in, n_dn = int(math.ceil(out / st)), int(math.ceil(up / st))
+        path = ([(out - i * out / n_in, up) for i in range(n_in)]
+                + [(0.0, up - i * up / n_dn) for i in range(n_dn + 1)])
+        return path + [(dy, dz + kp.shoe_path_margin) for dy, dz in path]
 
     def build_shoe_plate(self) -> cq.Workplane:
         """The final mount's wall plate: the plate slab with one key up its front, centred."""
@@ -1017,19 +1052,19 @@ def check_slot_on_key(kit: Kit, piece: cq.Workplane, yb: float, what: str, behin
     """
     `piece` (its slot on the key standing on Y=yb, the front of `behind`: the plate or a spacer):
       - the slot keeps rail_clear from the key all round (exact min distance);
-      - it can actually go on: lifted shoe_len + 2 mm straight up, clear of the key, the piece never
-        touches `behind` on the way down (checked every 1 mm), so it drops onto the key from above.
+      - it can actually go on along Kit.entry_path (lifted, pushed in so the key sits in the
+        lipless U, dropped onto the dovetail): the piece never touches `behind` on the way.
     """
     kp = kit.kp
     gap = _min_dist(kit.vrail(yb), piece)
     log.debug("Slot on key, %s at Y=%.2f: min gap %.3f mm (want %.3f)", what, yb, gap, kp.rail_clear)
     if gap < kp.rail_clear - 1e-3:
         raise RuntimeError(f"{what}: key-to-slot gap {gap:.3f} mm is under the {kp.rail_clear:.2f} mm clearance")
-    for i in range(int(kp.shoe_len + 2.0) + 1):
-        hit = _ivol(piece.translate((0, 0, float(i))), behind)
+    for dy, dz in kit.entry_path():
+        hit = _ivol(piece.translate((0, dy, dz)), behind)
         if hit > 1e-3:
-            raise RuntimeError(f"{what} cannot drop onto its key: blocked {i} mm above seated ({hit:.3f} mm^3)")
-    log.debug("Slot on key, %s: drops on from %.0f mm above, path clear", what, kp.shoe_len + 2.0)
+            raise RuntimeError(f"{what} cannot go onto its key: blocked {dy:.1f} mm out, {dz:.1f} mm up ({hit:.3f} mm^3)")
+    log.debug("Slot on key, %s: goes on in at %.1f mm up, then drops; path clear", what, kp.shoe_entry_lift)
 
 
 def check_pose(kit: Kit, a: float, wedge: cq.Workplane, plate: cq.Workplane,
@@ -1198,7 +1233,7 @@ def standoff(kit: Kit, pose: Tuple[float, float, float, float], vname: str, rot:
              spacer: float) -> float:
     """
     Smallest standoff (standoff_step steps) between the wedge's long face and the case back that
-    lets the case + lid drop onto the key from shoe_len + 2 mm above without touching the plate or
+    lets the case + lid go onto the key along Kit.entry_path without touching the plate or
     the spacer: the case moves straight out along its lens axis, (dy, dz) += n * (cos a, -sin a).
     """
     kp = kit.kp
@@ -1217,8 +1252,8 @@ def standoff(kit: Kit, pose: Tuple[float, float, float, float], vname: str, rot:
         kit.g.axis_Y = dy + n * ca
         kit.set_drop(-(dz - n * sa))
         posed = [kit.posed(h, a) for h in held]
-        if all(_ivol(q.translate((0, 0, float(t))), behind) < 1e-3
-               for q in posed for t in range(int(kp.shoe_len + 2.0) + 1)):
+        if all(_ivol(q.translate((0, dy, t)), behind) < 1e-3
+               for q in posed for dy, t in kit.entry_path()):
             log.info("Standoff %.1f mm lets the case drop onto a %.0f mm key (spacer %g)", n, kp.shoe_len, spacer)
             return n
         n += kp.standoff_step
