@@ -873,7 +873,9 @@ def build_label(p: Params, part: str):
     out = None
 
     def text(xc, dy, line, h):
-        plane = cq.Plane(origin=(xc, p.lens_y + up[1] * dy, z - nz * 0.01), xDir=(1, 0, 0), normal=(0, 0, nz))
+        # Start 0.01 mm proud of the face (outward, along nz) so the cut opens through it; the old
+        # `z - nz * 0.01` started 0.01 mm inside and left every label a sealed void under a skin
+        plane = cq.Plane(origin=(xc, p.lens_y + up[1] * dy, z + nz * 0.01), xDir=(1, 0, 0), normal=(0, 0, nz))
         return cq.Workplane(plane).text(line, h, -(p.label_depth + 0.01), kind="bold",
                                         halign="center", valign="center", combine=False, clean=False)
     (m0, m1), (t0, t1) = runs
@@ -897,6 +899,10 @@ def check_label(p: Params, part: str, shape: cq.Workplane) -> None:
     if b.xmin < x_lo - 1e-6 or b.xmax > x_hi + 1e-6 or max(abs(b.ymin - p.lens_y), abs(b.ymax - p.lens_y)) > half + 1e-6:
         raise RuntimeError(f"{part} label runs outside its band (x {b.xmin:.1f}..{b.xmax:.1f} vs {x_lo:.1f}..{x_hi:.1f}, "
                            f"y half {max(abs(b.ymin), abs(b.ymax)):.2f} vs {half:.2f})")
+    # The cut must cross the face it engraves, or it leaves a sealed void under a skin
+    past_face = b.zmax - z if nz > 0 else z - b.zmin
+    if past_face < 1e-3:
+        raise RuntimeError(f"{part} label stops {-past_face:.3f} mm short of its face: a sealed void, not an engraving")
     for sol in label.solids().vals():
         sb = sol.BoundingBox()
         inside = [r for r in runs if sb.xmin >= r[0] - 1e-6 and sb.xmax <= r[1] + 1e-6]
