@@ -4,6 +4,30 @@ Printable case (and, later, a tilt mount) for the **ELP-USB16MP02-AF100** 16 MP 
 
 The camera is a 62.3 × 9 × 5.5 mm strip board with a Sony IMX298 sensor and a lens with a ~97° horizontal field of view. It plugs into the U1's rear USB port and shows up as a second camera with the paxx12 Extended Firmware (`usb: paxx12` under `[camera]`).
 
+## Customize it (OpenSCAD, no install needed)
+
+The final kit is also an **OpenSCAD Customizer model**: pick a part and a few settings from dropdowns, render, and export the STL.
+
+- **In a browser:** upload `dist/u1_camera_kit_makerworld.scad` to MakerWorld's Parametric Model Maker (one self-contained file).
+- **On your computer:** open `scad/u1_camera_kit.scad` in [OpenSCAD](https://openscad.org) (free; Window > Customizer).
+
+| Setting | Choices | What it does |
+|---|---|---|
+| Part | case with built-in wedge, lid, lid TPU pads, wall plate, 5 mm spacer, 10 mm spacer, assembled preview | Each part comes out in its print orientation, no supports |
+| Lens protector | iPhone 17 Pro, iPhone 18 Pro | The lid's ring takes that phone's individual camera lens protectors |
+| Spacer the case is built for | 0, 5 mm | 0: the case hangs on the plate and takes 0–10 mm of spacers. 5: further out and lower, takes 5–30 mm |
+| Slot clearance | 0.25, 0.35, 0.45 mm | Key-and-slot fit, per side. Tune it to your printer (0.45 is not available with the 5 mm spacer) |
+| Board fit | 0.2, 0.3, 0.4 mm | Clearance around the camera board, per side |
+| TPU pad preload | 0.05, 0.1, 0.2, 0.3 mm | How hard the lid's TPU pads press on the board |
+| TPU finger spacing | 2.4, 4.8 mm | Fewer, softer fingers at 4.8 |
+| Engrave labels | on / off | Model and part names inside the case and lid |
+
+The settings are dropdowns, not free sliders. Every combination that moves the camera is one the CadQuery model (`cad/`, the source of truth) built and checked: case fit, lens view, clearance to the cover, toolhead and window, the key-and-slot entry path, and printability. Those results are stored in `scad/poses.scad`. A combination it rejected stops the render and gives the reason. The OpenSCAD parts are checked against the CadQuery ones by `tools/scad_full_parity.py`, which proves the two models agree. It does not prove the design fits your board; the test prints do that.
+
+For two-material lids, render `lid` and `lid_tpu` separately and load them as one object in your slicer, TPU on the second filament.
+
+Regenerating after a design change: `python3 cad/scad_export.py --case-params scad/case_params.scad`, `python3 cad/scad_pose_table.py` (about 10 minutes), the three parity scripts (`tools/scad_case_parity.py`, `tools/scad_kit_parity.py`, `tools/scad_full_parity.py`), then `python3 tools/scad_bundle.py`.
+
 ## What's here
 
 | Path | What |

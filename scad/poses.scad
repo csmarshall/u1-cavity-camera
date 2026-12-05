@@ -26,6 +26,8 @@ K_RAIL_TOP_W = 14;
 K_SPACER_KIT = [5, 10, 5, 10];
 K_SPACER_VARIANT_T = 5;
 K_CHOSEN_CASE = "side+Y:180";
+K_DIRECT_FLOOR = 6.3999999999999995;
+K_CABLE_SIDE = 1;
 
 // Row = list of [name, value]; read with kit_row_get(). Keys: phone, spacer, rail_clear, fit
 // m_case / m_case_inv: case frame (thick-floor base, outer floor at Z=0) <-> world, as rows for multmatrix().

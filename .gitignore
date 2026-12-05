@@ -7,3 +7,4 @@ session-state.md
 CLAUDE.local.md
 .claude/worktrees/
 local/
+scad/.pose_cache/

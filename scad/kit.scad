@@ -20,6 +20,7 @@ kit_spacer_t = 5; // [5, 10]
 /* [Hidden] */
 KIT_BIG = 500;          // half-extent of the cutting boxes, as in the CadQuery code
 KIT_PLATE_FN = 96;      // faceting of the plate's corners and holes
+KIT_MESH_EPS = 0.01;    // keeps cutters' edges from coinciding exactly (see kit_key_slot); not a fit value
 
 module kit_box(x0, x1, y0, y1, z0, z1) { translate([x0, y0, z0]) cube([x1 - x0, y1 - y0, z1 - z0]); }
 
@@ -54,7 +55,10 @@ module kit_key_slot(yb, row) {
     hx = max([for (p = prof) abs(p[0])]);
     ys = [for (p = prof) p[1]];
     kit_key_prism(prof, z_dov, kit_row_get(row, "shoe_z1") + c);
-    kit_box(-hx, hx, min(ys), max(ys), -200, z_dov + 0.01);
+    // KIT_MESH_EPS wider and deeper than the dovetail: in CadQuery the U is exactly as wide, but there the U's corner
+    // edges coincide with the dovetail's widest edges, and OpenSCAD meshes that as non-manifold edges in
+    // the part (a slicer would have to repair it). The U is a clearance channel, so 0.01 mm changes nothing.
+    kit_box(-hx - KIT_MESH_EPS, hx + KIT_MESH_EPS, min(ys), max(ys) + KIT_MESH_EPS, -200, z_dov + 0.01);
 }
 
 // ---- wall plate (Kit.build_shoe_plate) ----

@@ -122,7 +122,9 @@ module head_braces() {
         for (side = [1, -1]) intersection() {
             translate([lens_x, lens_y, base_h - h]) cylinder(r = r, h = h + 0.01);
             translate([lens_x - r - 1, 0, 0]) rotate([90, 0, 90]) linear_extrude(2 * r + 2)
-                polygon([[side * (hw - 0.01), base_h], [side * r, base_h], [side * (hw - 0.01), base_h - h]]);
+                // tip 0.01 inside the head's rim: exactly on it, the tip touches the clipping cylinder at a
+                // single point, which OpenSCAD meshes as non-manifold edges (CadQuery's OCC copes)
+                polygon([[side * (hw - 0.01), base_h], [side * (r - 0.01), base_h], [side * (hw - 0.01), base_h - h]]);
         }
     }
 }
@@ -158,7 +160,9 @@ module label_cut(part_is_lid) {
 function ledge_band(side) = let (yw = side * (cav_w / 2 - ledge_gap)) [yw, yw - side * (ledge_w + ledge_gusset)];
 
 // TPU rivet chain under a ledge run x0..x1 centred on yc: necks through the ledge tip joined by a spine
-module tpu_anchor(yc, x0, x1) {
+// grow: overshoot past the neck's ends, for cutting it out of the ledge; 0 when it is part of the pads
+// (an overshoot there makes the neck's sides coincide with the spine's, which meshes non-manifold)
+module tpu_anchor(yc, x0, x1, grow = 0.01) {
     xs0 = x0 + tpu_anchor_end;
     xs1 = x1 - tpu_anchor_end;
     span = xs1 - xs0;
@@ -168,7 +172,7 @@ module tpu_anchor(yc, x0, x1) {
     a = tpu_anchor_w / 2;
     for (i = [0 : n - 1])
         box(xs0 + lead + i * tpu_anchor_pitch, xs0 + lead + i * tpu_anchor_pitch + tpu_neck_l,
-            yc - a, yc + a, z_pad - 0.01, z_pad + tpu_neck_h + 0.01);
+            yc - a, yc + a, z_pad - grow, z_pad + tpu_neck_h + grow);
     box(xs0, xs1, yc - a, yc + a, z_pad + tpu_neck_h, z_pad + tpu_neck_h + tpu_spine_h);
 }
 
@@ -179,13 +183,17 @@ module tpu_pad_body(x0, x1, y_a, y_b, z_tip) {
     if (tpu_pad_style == "solid") box(x0, x1, lo, hi, z_tip, z_pad);
     else {
         z_base = z_pad - comb_base_t;
-        box(x0, x1, lo, hi, z_base, z_pad);
         h = z_base - z_tip;                       // blade height = its run along X at 45 deg
         w = comb_blade_t * sqrt(2);               // blade width along X
         n = floor((x1 - x0 - h - w) / comb_pitch) + 1;
-        for (b = [0 : n - 1]) let (xb = x0 + b * comb_pitch)
-            translate([0, hi, 0]) rotate([90, 0, 0]) linear_extrude(hi - lo)
+        // Base and blades share the Y span, so the comb is one X-Z profile extruded once. A 3D union of the
+        // base box and blade prisms (as CadQuery builds it) leaves blade 0's edge on the base's end edge,
+        // which OpenSCAD meshes as non-manifold edges; the 2D union is the same solid with a clean mesh.
+        translate([0, hi, 0]) rotate([90, 0, 0]) linear_extrude(hi - lo) union() {
+            polygon([[x0, z_base], [x1, z_base], [x1, z_pad], [x0, z_pad]]);
+            for (b = [0 : n - 1]) let (xb = x0 + b * comb_pitch)
                 polygon([[xb, z_base + 0.01], [xb + w, z_base + 0.01], [xb + w + h, z_tip], [xb + h, z_tip]]);
+        }
     }
 }
 
@@ -263,7 +271,7 @@ module case_tpu_pads() {
     for (side = [1, -1]) let (b = ledge_band(side), yc = (b[0] + b[1]) / 2)
         for (r = ledge_xs) {
             tpu_pad_body(r[0], r[1], b[0], b[1], z_bot);
-            tpu_anchor(yc, r[0], r[1]);
+            tpu_anchor(yc, r[0], r[1], grow = 0);
         }
 }
 

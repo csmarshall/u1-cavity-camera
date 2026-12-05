@@ -145,6 +145,9 @@ def kit_constants(kit: uk.Kit) -> Dict[str, object]:
         "carrier_wall": kp.carrier_wall, "rail_c": kit.rail_c, "rail_top_w": kit.rail_top_w,
         "spacer_kit": list(kp.spacer_kit), "spacer_variant_t": kp.spacer_variant_t,
         "chosen_case": kp.chosen_case,
+        # The thick case floor the wedge fuses to (Kit.direct_params): the SCAD front end builds the base with it
+        "direct_floor": kit.direct_params(split_case(kit)[0]).floor,
+        "cable_side": kit.variants[split_case(kit)[0]].cable_side,
     }
 
 
