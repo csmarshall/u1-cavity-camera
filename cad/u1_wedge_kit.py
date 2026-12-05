@@ -71,6 +71,9 @@ class KitParams:
     # Which iPhone's lens protectors the lid takes (case.PHONES); --phone overrides. The default
     # (17 Pro) keeps the plain file names, other phones get a suffix.
     protector_phone: str = "iphone17pro"
+    # PCB clearance per side (case.Params.fit), set on every case variant. The default is the case's own;
+    # the OpenSCAD pose table (scad_pose_table.py) sweeps it.
+    case_fit: float = case.Params.fit
     viewer_drops: Tuple[float, ...] = (0.0,)   # raising/lowering was compared and dropped (Charles: keep position)
     # Dovetail rail on the plate (profile in YZ, running along X)
     rail_base_w: float = 8.0         # width at the plate face (Z)
@@ -242,12 +245,12 @@ class Kit:
 
     def __init__(self, kp: KitParams):
         self.kp = kp
-        ph = kp.protector_phone
-        self.cp = case.Params(protector_phone=ph)     # reference case for the pose frame
+        ph, ft = kp.protector_phone, kp.case_fit
+        self.cp = case.Params(protector_phone=ph, fit=ft)     # reference case for the pose frame
         self.variants = {
-            "end": case.Params(protector_phone=ph),
-            "side+Y": case.Params(cable_exit="side_end", cable_side=1, protector_phone=ph),
-            "side-Y": case.Params(cable_exit="side_end", cable_side=-1, protector_phone=ph),
+            "end": case.Params(protector_phone=ph, fit=ft),
+            "side+Y": case.Params(cable_exit="side_end", cable_side=1, protector_phone=ph, fit=ft),
+            "side-Y": case.Params(cable_exit="side_end", cable_side=-1, protector_phone=ph, fit=ft),
         }
         # The cradle kit predates the lid's lens-protector ring (case.Params.lens_ring): its lips
         # would run into the D21 head. The cradle was dropped for the cradle-free final, which is
@@ -267,6 +270,7 @@ class Kit:
         self.half_w = None                            # wedge half-width (world X); None = the cradle's, g.wall_out
         self.rail_y = 0.0                             # rail / slot offset out from the plate face: the spacer's front rail
         self.spacer_t = 0.0                           # spacer between plate and wedge, mm (0 = none)
+        self.stack_fits: List[float] = []             # spacer-stack totals that fit, set by build_direct_pose
         self.g.cradle_x0, self.g.cradle_x1 = -(half - self.mp.end_margin), half - self.mp.end_margin
         # The kit plate has no hinge arms: it sits between two ribs on the lip
         hp = kp.rib_spacing / 2 - kp.rib_clear
@@ -529,17 +533,24 @@ class Kit:
         Slide: standing on its +X (stop) end. Either way nothing overhangs but the rail tip's taper.
         """
         if self.is_shoe:
-            # Upright (shoe's closed bottom on the bed) or upside down, whichever overhangs less
-            best = None
-            for r in (0, 180):
-                c = sp.rotate((0, 0, 0), (1, 0, 0), r)
-                c = c.translate((0, 0, -_exact_zmin(c)))
-                area = fm.overhang_area(c)
-                if best is None or area < best[0]:
-                    best = (area, c)
-            return best[1]
+            return self._shoe_spacer_print(sp)[1]
         sp = sp.rotate((0, 0, 0), (0, 1, 0), 90)
         return sp.translate((0, 0, -_exact_zmin(sp)))
+
+    def _shoe_spacer_print(self, sp: cq.Workplane) -> Tuple[int, cq.Workplane]:
+        """(turn about X in degrees, printed spacer): upright (closed bottom on the bed) or upside down, whichever overhangs less."""
+        best = None
+        for r in (0, 180):
+            c = sp.rotate((0, 0, 0), (1, 0, 0), r)
+            c = c.translate((0, 0, -_exact_zmin(c)))
+            area = fm.overhang_area(c)
+            if best is None or area < best[0]:
+                best = (area, r, c)
+        return best[1], best[2]
+
+    def spacer_print_rot(self, sp: cq.Workplane) -> int:
+        """Which turn about X (0 or 180) print_spacer chose for a shoe spacer; the OpenSCAD print wrapper repeats it."""
+        return self._shoe_spacer_print(sp)[0]
 
     def max_raise(self, angle: float, held: List[cq.Workplane]) -> float:
         """
@@ -651,8 +662,14 @@ class Kit:
         return hi
 
     # ---------- wedge ----------
-    def build_wedge(self, angle: float) -> cq.Workplane:
-        """Wedge for `angle` in world coordinates (call place() first)."""
+    def wedge_faces(self, angle: float) -> Dict:
+        """
+        The wedge's two end faces in world coordinates, whose convex hull is its body: face A on the
+        plate (or spacer) front, face B the pad on the case back. Keys: a_pts, b_ord (4 corners each,
+        in matching order), ya, wa, za0, za1 (face A's Y, half-width, Z range), x_top, x_mid (cradle
+        kit pockets, else None), w (wedge half-width). Split out of build_wedge so the OpenSCAD
+        pose table can read the same numbers.
+        """
         kp, mp, g = self.kp, self.mp, self.g
         w = self.wedge_hw
         # Face A on the plate front, tall enough to swallow the rail
@@ -698,6 +715,14 @@ class Kit:
             raise RuntimeError(f"{angle:.0f} deg: expected the case -X end to be up in portrait-below")
         log.debug("%.0f deg, drop %.0f: wedge attaches at cradle pocket x=%.1f", angle, self.drop, xk)
         b_ord = [lower[0], lower[1], upper[1], upper[0]]   # matches A: (-X,bottom) (+X,bottom) (+X,top) (-X,top)
+        return dict(a_pts=a_pts, b_ord=b_ord, ya=ya, wa=wa, za0=za0, za1=za1, x_top=x_top, x_mid=x_mid, w=w)
+
+    def build_wedge(self, angle: float) -> cq.Workplane:
+        """Wedge for `angle` in world coordinates (call place() first)."""
+        kp, mp, g = self.kp, self.mp, self.g
+        f = self.wedge_faces(angle)
+        a_pts, b_ord, ya, wa, za0, za1, x_top, x_mid, w = (f[k] for k in (
+            "a_pts", "b_ord", "ya", "wa", "za0", "za1", "x_top", "x_mid", "w"))
         # Convex hull of the 8 corners: always a valid solid. A ruled loft between the two
         # faces twists (self-intersects) when the long pad's edges pair up badly.
         loft = _convex_hull(a_pts + b_ord)
@@ -1380,6 +1405,7 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
                                              ("lid", kit.to_mount_frame(lid, rot)),
                                              ("lens protector", kit.to_mount_frame(case.mock_protector(p), rot))], wedge)
     log.info("Spacer stacks that fit this case: %s mm", ", ".join(f"{t:g}" for t in fits))
+    kit.stack_fits = fits                    # read by scad_pose_table.py
     for t in sorted(set(kp.spacer_kit)):
         keep_t = kit.spacer_t
         kit.spacer_t = t
