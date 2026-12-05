@@ -8,145 +8,146 @@
 include <poses.scad>
 
 /* [Kit part preview] */
-part = "wedge_world"; // [wall_plate, wall_plate_print, spacer, spacer_print, wedge_world, wedge_case_frame]
-phone = "iphone17pro"; // [iphone17pro, iphone18pro]
-spacer_mm = 0; // [0, 5]
-rail_clear = 0.35; // [0.25, 0.35, 0.45]
-fit = 0.3; // [0.2, 0.3, 0.4]
+// "none" renders nothing, so including this file only adds the kit_* modules; set a part to preview it alone
+kit_part = "none"; // [none, wall_plate, wall_plate_print, spacer, spacer_print, wedge_world, wedge_case_frame]
+kit_phone = "iphone17pro"; // [iphone17pro, iphone18pro]
+kit_spacer_mm = 0; // [0, 5]
+kit_rail_clear = 0.35; // [0.25, 0.35, 0.45]
+kit_fit = 0.3; // [0.2, 0.3, 0.4]
 // thickness of the printed spacer when part is spacer / spacer_print
-spacer_part_t = 5; // [5, 10]
+kit_spacer_t = 5; // [5, 10]
 
 /* [Hidden] */
-BIG = 500;          // half-extent of the cutting boxes, as in the CadQuery code
-PLATE_FN = 96;      // faceting of the plate's corners and holes
+KIT_BIG = 500;          // half-extent of the cutting boxes, as in the CadQuery code
+KIT_PLATE_FN = 96;      // faceting of the plate's corners and holes
 
-module box(x0, x1, y0, y1, z0, z1) { translate([x0, y0, z0]) cube([x1 - x0, y1 - y0, z1 - z0]); }
+module kit_box(x0, x1, y0, y1, z0, z1) { translate([x0, y0, z0]) cube([x1 - x0, y1 - y0, z1 - z0]); }
 
 // Convex hull of a list of points
-module hull_pts(pts) hull() polyhedron(points = pts, faces = [for (i = [1 : len(pts) - 2]) [0, i, i + 1]]);
+module kit_hull_pts(pts) hull() polyhedron(points = pts, faces = [for (i = [1 : len(pts) - 2]) [0, i, i + 1]]);
 
 // ---- the vertical dovetail key (Kit.vrail_profile / vrail / vslot) ----
-function key_half(y, yb, grow) = K_RAIL_BASE_W / 2 + (y - yb) / tan(K_RAIL_FLANK_DEG) + grow / sin(K_RAIL_FLANK_DEG);
+function kit_key_half(y, yb, grow) = K_RAIL_BASE_W / 2 + (y - yb) / tan(K_RAIL_FLANK_DEG) + grow / sin(K_RAIL_FLANK_DEG);
 // (x, y) cross-section of the key standing on the face Y = yb, grown by `grow` normal to every face
-function key_profile(yb, grow) =
+function kit_key_profile(yb, grow) =
     let(y0 = yb - 1, y1 = yb + K_RAIL_H + grow)
-    [[-key_half(y0, yb, grow), y0], [-key_half(y1, yb, grow), y1], [key_half(y1, yb, grow), y1], [key_half(y0, yb, grow), y0]];
+    [[-kit_key_half(y0, yb, grow), y0], [-kit_key_half(y1, yb, grow), y1], [kit_key_half(y1, yb, grow), y1], [kit_key_half(y0, yb, grow), y0]];
 
-module key_prism(prof, z0, z1) translate([0, 0, z0]) linear_extrude(z1 - z0) polygon(prof);
+module kit_key_prism(prof, z0, z1) translate([0, 0, z0]) linear_extrude(z1 - z0) polygon(prof);
 
 // The key on the face Y = yb, its top end tapered by rail_tip
-module key(yb, row) {
-    z0 = row_get(row, "shoe_z0");
-    z1 = row_get(row, "shoe_z1");
-    p0 = key_profile(yb, 0);
-    p1 = key_profile(yb, -K_RAIL_TIP);
-    key_prism(p0, z0, z1 - K_RAIL_TIP + 0.01);
-    hull_pts(concat([for (p = p0) [p[0], p[1], z1 - K_RAIL_TIP]], [for (p = p1) [p[0], p[1], z1]]));
+module kit_key(yb, row) {
+    z0 = kit_row_get(row, "shoe_z0");
+    z1 = kit_row_get(row, "shoe_z1");
+    p0 = kit_key_profile(yb, 0);
+    p1 = kit_key_profile(yb, -K_RAIL_TIP);
+    kit_key_prism(p0, z0, z1 - K_RAIL_TIP + 0.01);
+    kit_hull_pts(concat([for (p = p0) [p[0], p[1], z1 - K_RAIL_TIP]], [for (p = p1) [p[0], p[1], z1]]));
 }
 
 // The slot for the key on Y = yb: the key grown by rail_clear, closed rail_clear over its top, and below
 // its dovetail a lipless U open to the face and all the way down
-module key_slot(yb, row) {
-    c = row_get(row, "rail_clear");
-    prof = key_profile(yb, c);
-    z_dov = row_get(row, "shoe_z0") - c;
+module kit_key_slot(yb, row) {
+    c = kit_row_get(row, "rail_clear");
+    prof = kit_key_profile(yb, c);
+    z_dov = kit_row_get(row, "shoe_z0") - c;
     hx = max([for (p = prof) abs(p[0])]);
     ys = [for (p = prof) p[1]];
-    key_prism(prof, z_dov, row_get(row, "shoe_z1") + c);
-    box(-hx, hx, min(ys), max(ys), -200, z_dov + 0.01);
+    kit_key_prism(prof, z_dov, kit_row_get(row, "shoe_z1") + c);
+    kit_box(-hx, hx, min(ys), max(ys), -200, z_dov + 0.01);
 }
 
 // ---- wall plate (Kit.build_shoe_plate) ----
-module wall_plate_slab() {
+module kit_wall_plate_slab() {
     difference() {
         // plate_x0..plate_x1 by 0..plate_h, filleted on the edges along Y, plate_t thick from Y = 0
         translate([0, K_PLATE_T, 0]) rotate([90, 0, 0]) linear_extrude(K_PLATE_T)
             hull() for (x = [K_PLATE_X0 + K_PLATE_R, K_PLATE_X1 - K_PLATE_R], z = [K_PLATE_R, K_PLATE_H - K_PLATE_R])
-                translate([x, z]) circle(r = K_PLATE_R, $fn = PLATE_FN);
+                translate([x, z]) circle(r = K_PLATE_R, $fn = KIT_PLATE_FN);
         for (x = K_SCREW_XS) {
             // countersink opening on the front face, then the clearance hole through
             translate([x, K_PLATE_T + 0.01, K_PLATE_H / 2]) rotate([90, 0, 0])
-                cylinder(h = K_SCREW_CSK_D / 2, r1 = K_SCREW_CSK_D / 2, r2 = 0, $fn = PLATE_FN);
+                cylinder(h = K_SCREW_CSK_D / 2, r1 = K_SCREW_CSK_D / 2, r2 = 0, $fn = KIT_PLATE_FN);
             translate([x, -0.5, K_PLATE_H / 2]) rotate([-90, 0, 0])
-                cylinder(h = K_PLATE_T + 1, r = K_SCREW_CLEAR_D / 2, $fn = PLATE_FN);
+                cylinder(h = K_PLATE_T + 1, r = K_SCREW_CLEAR_D / 2, $fn = KIT_PLATE_FN);
         }
     }
 }
 
 // The plate with its key, world frame. The key's z range and rail_clear come from a row, as the key is
 // the same for every row of one rail_clear.
-module wall_plate(row) {
-    wall_plate_slab();
-    key(K_PLATE_T, row);
+module kit_wall_plate(row) {
+    kit_wall_plate_slab();
+    kit_key(K_PLATE_T, row);
 }
 
 // Back face on the bed (Kit.print_back_down)
-module wall_plate_print(row) rotate([90, 0, 0]) wall_plate(row);
+module kit_wall_plate_print(row) rotate([90, 0, 0]) kit_wall_plate(row);
 
 // ---- spacer (Kit.build_spacer, shoe) ----
-module spacer(t, row) {
-    hx = row_get(row, "shoe_hw");
+module kit_spacer(t, row) {
+    hx = kit_row_get(row, "shoe_hw");
     difference() {
-        box(-hx, hx, K_PLATE_T, K_PLATE_T + t, row_get(row, "shoe_z0"), row_get(row, "shoe_top"));
-        key_slot(K_PLATE_T, row);
+        kit_box(-hx, hx, K_PLATE_T, K_PLATE_T + t, kit_row_get(row, "shoe_z0"), kit_row_get(row, "shoe_top"));
+        kit_key_slot(K_PLATE_T, row);
     }
-    key(K_PLATE_T + t, row);
+    kit_key(K_PLATE_T + t, row);
 }
 
 // Printed as Kit.print_spacer chose for this row: upright or upside down, on the bed
-module spacer_print(t, row) {
-    rots = row_get(row, "spacer_print_rot");
+module kit_spacer_print(t, row) {
+    rots = kit_row_get(row, "spacer_print_rot");
     r = [for (kv = rots) if (kv[0] == str(t)) kv[1]];
     assert(len(r) == 1, str("no spacer of ", t, " mm in the set"));
-    if (r[0] == 0) translate([0, 0, -row_get(row, "shoe_z0")]) spacer(t, row);
-    else translate([0, 0, row_get(row, "shoe_top")]) rotate([180, 0, 0]) spacer(t, row);
+    if (r[0] == 0) translate([0, 0, -kit_row_get(row, "shoe_z0")]) kit_spacer(t, row);
+    else translate([0, 0, kit_row_get(row, "shoe_top")]) rotate([180, 0, 0]) kit_spacer(t, row);
 }
 
 // ---- the wedge (Kit.build_wedge, shoe branch), world frame ----
 // The printer's cover as the wedge is cut by it: solid behind the lip face, and below the lip behind a
 // face sloping outward at below_slope_deg from the gap
-module cover_world() {
-    box(-BIG, BIG, -100, 0, 0, BIG);
+module kit_cover_world() {
+    kit_box(-KIT_BIG, KIT_BIG, -100, 0, 0, KIT_BIG);
     translate([0, -K_BELOW_GAP, 0]) rotate([-K_BELOW_SLOPE_DEG, 0, 0]) translate([0, K_BELOW_GAP, 0])
-        box(-BIG, BIG, -BIG, -K_BELOW_GAP, -BIG, 0.01);
+        kit_box(-KIT_BIG, KIT_BIG, -KIT_BIG, -K_BELOW_GAP, -KIT_BIG, 0.01);
 }
 
 // Material beyond the case's long edges, in the mount frame: a 45 degree flare, so the wider-than-case root
 // steps out no faster than one layer per layer (it prints case back up)
-module flare(hw, fb) {
+module kit_flare(hw, fb) {
     for (sgn = [1, -1]) {
         prof = [[sgn * hw, fb + 0.01], [sgn * (hw + 300), fb - 300], [sgn * 600, fb - 300], [sgn * 600, fb + 0.01]];
         // (y, z) polygon extruded along X
-        translate([-BIG, 0, 0]) multmatrix([[0, 0, 1, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]])
-            linear_extrude(2 * BIG) polygon(prof);
+        translate([-KIT_BIG, 0, 0]) multmatrix([[0, 0, 1, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]])
+            linear_extrude(2 * KIT_BIG) polygon(prof);
     }
 }
 
-module wedge_world(row) {
-    hw = row_get(row, "wedge_hw");
-    fb = row_get(row, "floor_bot");
-    ya = row_get(row, "ya");
-    pm = row_get(row, "m_pose");
+module kit_wedge_world(row) {
+    hw = kit_row_get(row, "wedge_hw");
+    fb = kit_row_get(row, "floor_bot");
+    ya = kit_row_get(row, "ya");
+    pm = kit_row_get(row, "m_pose");
     difference() {
-        hull_pts(row_get(row, "hull"));
-        box(-BIG, BIG, -100, ya, 0, K_PLATE_H);            // the plate slab
-        cover_world();
-        multmatrix(pm) box(-BIG, BIG, -BIG, BIG, fb, BIG); // past the case's back plane
-        multmatrix(pm) flare(hw, fb);
-        key_slot(ya, row);
+        kit_hull_pts(kit_row_get(row, "hull"));
+        kit_box(-KIT_BIG, KIT_BIG, -100, ya, 0, K_PLATE_H);            // the plate slab
+        kit_cover_world();
+        multmatrix(pm) kit_box(-KIT_BIG, KIT_BIG, -KIT_BIG, KIT_BIG, fb, KIT_BIG); // past the case's back plane
+        multmatrix(pm) kit_flare(hw, fb);
+        kit_key_slot(ya, row);
     }
 }
 
 // The wedge in the thick-floor case base's frame (outer floor at Z = 0): union it with case_base()
-module wedge_case_frame(row) multmatrix(row_get(row, "m_case_inv")) wedge_world(row);
+module kit_wedge_case_frame(row) multmatrix(kit_row_get(row, "m_case_inv")) kit_wedge_world(row);
 
 // ---- preview of one part ----
-if (part != "none") {
-    row = pose_row(phone, spacer_mm, rail_clear, fit);
-    if (part == "wall_plate") wall_plate(row);
-    else if (part == "wall_plate_print") wall_plate_print(row);
-    else if (part == "spacer") spacer(spacer_part_t, row);
-    else if (part == "spacer_print") spacer_print(spacer_part_t, row);
-    else if (part == "wedge_world") wedge_world(row);
-    else if (part == "wedge_case_frame") wedge_case_frame(row);
+if (kit_part != "none") {
+    row = kit_pose_row(kit_phone, kit_spacer_mm, kit_rail_clear, kit_fit);
+    if (kit_part == "wall_plate") kit_wall_plate(row);
+    else if (kit_part == "wall_plate_print") kit_wall_plate_print(row);
+    else if (kit_part == "spacer") kit_spacer(kit_spacer_t, row);
+    else if (kit_part == "spacer_print") kit_spacer_print(kit_spacer_t, row);
+    else if (kit_part == "wedge_world") kit_wedge_world(row);
+    else if (kit_part == "wedge_case_frame") kit_wedge_case_frame(row);
 }

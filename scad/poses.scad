@@ -27,10 +27,10 @@ K_SPACER_KIT = [5, 10, 5, 10];
 K_SPACER_VARIANT_T = 5;
 K_CHOSEN_CASE = "side+Y:180";
 
-// Row = list of [name, value]; read with row_get(). Keys: phone, spacer, rail_clear, fit
+// Row = list of [name, value]; read with kit_row_get(). Keys: phone, spacer, rail_clear, fit
 // m_case / m_case_inv: case frame (thick-floor base, outer floor at Z=0) <-> world, as rows for multmatrix().
 // m_pose: mount frame (outer floor at floor_bot, not turned) -> world. hull: face A (4) then face B (4) corners, world.
-POSES = [
+KIT_POSES = [
   [["phone", "iphone17pro"], ["spacer", 0], ["rail_clear", 0.25], ["fit", 0.2], ["pose", [["angle", 45], ["dy", 21.04], ["dz", -3.54], ["shift", 35]]], ["standoff", 5], ["m_case", [[-4.311048904633165e-16, 1.0000000000000002, 8.659560562354985e-17, -6.157280757028263e-15], [0.7071067811865461, 8.659560562354916e-17, 0.7071067811865461, 11.741545827396859], [0.7071067811865532, 8.659560562355003e-17, -0.7071067811865532, -2.181599923110491], [0, 0, 0, 1]]], ["m_case_inv", [[-4.311048904633165e-16, 0.7071067811865461, 0.7071067811865532, -6.7599025766974234], [1.0000000000000002, 8.659560562354916e-17, 8.659560562355003e-17, 5.32943145171822e-15], [8.659560562354985e-17, 0.7071067811865461, -0.7071067811865532, -9.845150775632407], [0, 0, 0, 1]]], ["m_pose", [[3.0864021054858115e-16, -1.0000000000000002, 8.659560562354985e-17, -5.7416218500352235e-15], [-0.7071067811865461, 0, 0.7071067811865461, 15.13565837709228], [-0.7071067811865532, 0, -0.7071067811865532, -5.575712472805947], [0, 0, 0, 1]]], ["hull", [[-8.953553390593274, 3, 0], [8.953553390593274, 3, 0], [8.953553390593274, 3, 16.85], [-8.953553390593274, 3, 16.85], [-6.500000000000009, 12.902330470336311, -1.020815280171309], [6.499999999999995, 12.902330470336311, -1.020815280171309], [6.499999999999984, 36.943961030678935, 23.020815280171313], [-6.5000000000000195, 36.943961030678935, 23.020815280171313]]], ["ya", 3], ["wa", 8.953553390593274], ["za0", 0], ["za1", 16.85], ["floor_bot", -4.8], ["wedge_hw", 6.5], ["shoe_z0", 7], ["shoe_z1", 15], ["shoe_top", 16.85], ["shoe_hw", 8.953553390593274], ["stack_fits", [0, 5, 10]], ["spacer_print_rot", [["5", 180], ["10", 180]]]],
   [["phone", "iphone17pro"], ["spacer", 0], ["rail_clear", 0.25], ["fit", 0.3], ["pose", [["angle", 45], ["dy", 21.04], ["dz", -3.54], ["shift", 35]]], ["standoff", 5], ["m_case", [[-4.311048904633149e-16, 1.0000000000000002, 8.659560562354827e-17, -6.148621196465845e-15], [0.7071067811865497, 8.65956056235496e-17, 0.7071067811865461, 11.670835149278336], [0.707106781186539, 8.659560562354829e-17, -0.707106781186539, -2.252310601229715], [0, 0, 0, 1]]], ["m_case_inv", [[-4.311048904633149e-16, 0.7071067811865497, 0.707106781186539, -6.659902576697187], [1.0000000000000002, 8.65956056235496e-17, 8.659560562354829e-17, 5.333018359147304e-15], [8.659560562354827e-17, 0.7071067811865461, -0.707106781186539, -9.84515077563287], [0, 0, 0, 1]]], ["m_pose", [[3.086402105485796e-16, -1.0000000000000002, 8.659560562354827e-17, -5.732962289472813e-15], [-0.7071067811865497, 0, 0.7071067811865461, 15.064947698973757], [-0.707106781186539, 0, -0.707106781186539, -5.646423150925102], [0, 0, 0, 1]]], ["hull", [[-8.953553390593274, 3, 0], [8.953553390593274, 3, 0], [8.953553390593274, 3, 16.85], [-8.953553390593274, 3, 16.85], [-6.6000000000000085, 12.902330470336311, -1.020815280171309], [6.599999999999994, 12.902330470336311, -1.020815280171309], [6.599999999999984, 36.943961030678935, 23.020815280171313], [-6.600000000000019, 36.943961030678935, 23.020815280171313]]], ["ya", 3], ["wa", 8.953553390593274], ["za0", 0], ["za1", 16.85], ["floor_bot", -4.8], ["wedge_hw", 6.6], ["shoe_z0", 7], ["shoe_z1", 15], ["shoe_top", 16.85], ["shoe_hw", 8.953553390593274], ["stack_fits", [0, 5, 10]], ["spacer_print_rot", [["5", 180], ["10", 180]]]],
   [["phone", "iphone17pro"], ["spacer", 0], ["rail_clear", 0.25], ["fit", 0.4], ["pose", [["angle", 45], ["dy", 21.04], ["dz", -3.54], ["shift", 35]]], ["standoff", 5], ["m_case", [[-4.311048904633181e-16, 1.0000000000000002, 8.659560562355142e-17, -6.1399616359036175e-15], [0.7071067811865497, 8.65956056235496e-17, 0.7071067811865461, 11.600124471159685], [0.7071067811865532, 8.659560562355003e-17, -0.7071067811865532, -2.323021279347793], [0, 0, 0, 1]]], ["m_case_inv", [[-4.311048904633181e-16, 0.7071067811865497, 0.7071067811865532, -6.5599025766975645], [1.0000000000000002, 8.65956056235496e-17, 8.659560562355003e-17, 5.3366052665765044e-15], [8.659560562355142e-17, 0.7071067811865461, -0.7071067811865532, -9.845150775632497], [0, 0, 0, 1]]], ["m_pose", [[3.0864021054858273e-16, -1.0000000000000002, 8.659560562355142e-17, -5.72430272891057e-15], [-0.7071067811865497, 0, 0.7071067811865461, 14.994237020855106], [-0.7071067811865532, 0, -0.7071067811865532, -5.717133829043249], [0, 0, 0, 1]]], ["hull", [[-8.953553390593274, 3, 0], [8.953553390593274, 3, 0], [8.953553390593274, 3, 16.85], [-8.953553390593274, 3, 16.85], [-6.700000000000009, 12.902330470336311, -1.020815280171309], [6.699999999999995, 12.902330470336311, -1.020815280171309], [6.699999999999984, 36.943961030678935, 23.020815280171313], [-6.70000000000002, 36.943961030678935, 23.020815280171313]]], ["ya", 3], ["wa", 8.953553390593274], ["za0", 0], ["za1", 16.85], ["floor_bot", -4.8], ["wedge_hw", 6.7], ["shoe_z0", 7], ["shoe_z1", 15], ["shoe_top", 16.85], ["shoe_hw", 8.953553390593274], ["stack_fits", [0, 5, 10]], ["spacer_print_rot", [["5", 180], ["10", 180]]]],
@@ -64,7 +64,7 @@ POSES = [
 ];
 
 // Combinations CadQuery rejected, with the failing check: [phone, spacer, rail_clear, fit, reason]
-POSES_REJECTED = [
+KIT_POSES_REJECTED = [
   ["iphone17pro", 5, 0.45, 0.2, "ValueError: a 5.0 mm spacer cannot hold the plate's rail behind its own (needs 5.05)"],
   ["iphone17pro", 5, 0.45, 0.3, "ValueError: a 5.0 mm spacer cannot hold the plate's rail behind its own (needs 5.05)"],
   ["iphone17pro", 5, 0.45, 0.4, "ValueError: a 5.0 mm spacer cannot hold the plate's rail behind its own (needs 5.05)"],
@@ -75,18 +75,18 @@ POSES_REJECTED = [
 
 
 // ---- lookup ----
-function row_get(row, name) = let(v = [for (kv = row) if (kv[0] == name) kv[1]]) assert(len(v) == 1, str("pose table has no field ", name)) v[0];
+function kit_row_get(row, name) = let(v = [for (kv = row) if (kv[0] == name) kv[1]]) assert(len(v) == 1, str("pose table has no field ", name)) v[0];
 
-function _same(a, b) = abs(a - b) < 1e-6;
-function _key_label(phone, spacer, rail_clear, fit) = str("phone=", phone, " spacer=", spacer, " rail_clear=", rail_clear, " fit=", fit);
+function _kit_same(a, b) = abs(a - b) < 1e-6;
+function _kit_key_label(phone, spacer, rail_clear, fit) = str("phone=", phone, " spacer=", spacer, " rail_clear=", rail_clear, " fit=", fit);
 
 // The validated row for this combination. Stops with a message when CadQuery has no passing row for it.
-function pose_row(phone, spacer, rail_clear, fit) =
-    let(hits = [for (r = POSES) if (row_get(r, "phone") == phone && _same(row_get(r, "spacer"), spacer)
-                                    && _same(row_get(r, "rail_clear"), rail_clear) && _same(row_get(r, "fit"), fit)) r],
-        bad = [for (b = POSES_REJECTED) if (b[0] == phone && _same(b[1], spacer) && _same(b[2], rail_clear) && _same(b[3], fit)) b[4]])
+function kit_pose_row(phone, spacer, rail_clear, fit) =
+    let(hits = [for (r = KIT_POSES) if (kit_row_get(r, "phone") == phone && _kit_same(kit_row_get(r, "spacer"), spacer)
+                                    && _kit_same(kit_row_get(r, "rail_clear"), rail_clear) && _kit_same(kit_row_get(r, "fit"), fit)) r],
+        bad = [for (b = KIT_POSES_REJECTED) if (b[0] == phone && _kit_same(b[1], spacer) && _kit_same(b[2], rail_clear) && _kit_same(b[3], fit)) b[4]])
     assert(len(hits) == 1, len(bad) > 0
-        ? str("No validated pose for ", _key_label(phone, spacer, rail_clear, fit), ": CadQuery rejected it (", bad[0], ")")
-        : str("No validated pose for ", _key_label(phone, spacer, rail_clear, fit),
-              ". Offered: phone iphone17pro/iphone18pro, spacer 0/5, rail_clear 0.25/0.35/0.45, fit 0.2/0.3/0.4"))
+        ? str("No validated pose for ", _kit_key_label(phone, spacer, rail_clear, fit), ": CadQuery rejected it (", bad[0], ")")
+        : str("No validated pose for ", _kit_key_label(phone, spacer, rail_clear, fit),
+              ". Offered: phone iphone17pro/iphone18pro; spacer 0/5; rail_clear 0.25/0.35/0.45; fit 0.2/0.3/0.4"))
     hits[0];

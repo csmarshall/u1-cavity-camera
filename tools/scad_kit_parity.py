@@ -46,10 +46,10 @@ def _export(shape: cq.Workplane, path: str) -> None:
 
 def _scad_defines(row: Dict, part: str, t: Optional[float] = None) -> Dict[str, str]:
     phone, spacer, rail_clear, fit = row["key"]
-    d = {"part": f'"{part}"', "phone": f'"{phone}"', "spacer_mm": f"{spacer:g}", "rail_clear": f"{rail_clear:g}",
-         "fit": f"{fit:g}"}
+    d = {"kit_part": f'"{part}"', "kit_phone": f'"{phone}"', "kit_spacer_mm": f"{spacer:g}", "kit_rail_clear": f"{rail_clear:g}",
+         "kit_fit": f"{fit:g}"}
     if t is not None:
-        d["spacer_part_t"] = f"{t:g}"
+        d["kit_spacer_t"] = f"{t:g}"
     return d
 
 

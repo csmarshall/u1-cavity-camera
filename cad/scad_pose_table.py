@@ -240,16 +240,16 @@ def emit(results: List[Dict], path: str, command: str) -> None:
     ]
     for k, v in consts.items():
         lines.append(f"{'K_' + k.upper()} = {fmt(v)};")
-    lines += ["", "// Row = list of [name, value]; read with row_get(). Keys: " + ", ".join(KEY_NAMES),
+    lines += ["", "// Row = list of [name, value]; read with kit_row_get(). Keys: " + ", ".join(KEY_NAMES),
               "// m_case / m_case_inv: case frame (thick-floor base, outer floor at Z=0) <-> world, as rows for multmatrix().",
               "// m_pose: mount frame (outer floor at floor_bot, not turned) -> world. hull: face A (4) then face B (4) corners, world.",
-              "POSES = ["]
+              "KIT_POSES = ["]
     for r in ok:
         fields = dict(zip(KEY_NAMES, r["key"]))
         fields.update({k: r[k] for k in ROW_FIELDS})
         lines.append("  " + fmt(fields) + ",")
     lines += ["];", "", "// Combinations CadQuery rejected, with the failing check: [phone, spacer, rail_clear, fit, reason]",
-              "POSES_REJECTED = ["]
+              "KIT_POSES_REJECTED = ["]
     for r in sorted(bad, key=lambda r: [str(x) for x in r["key"]]):
         lines.append("  " + fmt(r["key"] + [r["reason"]]) + ",")
     lines += ["];", ""]
@@ -263,19 +263,19 @@ def emit(results: List[Dict], path: str, command: str) -> None:
 
 LOOKUP = r'''
 // ---- lookup ----
-function row_get(row, name) = let(v = [for (kv = row) if (kv[0] == name) kv[1]]) assert(len(v) == 1, str("pose table has no field ", name)) v[0];
+function kit_row_get(row, name) = let(v = [for (kv = row) if (kv[0] == name) kv[1]]) assert(len(v) == 1, str("pose table has no field ", name)) v[0];
 
-function _same(a, b) = abs(a - b) < 1e-6;
-function _key_label(phone, spacer, rail_clear, fit) = str("phone=", phone, " spacer=", spacer, " rail_clear=", rail_clear, " fit=", fit);
+function _kit_same(a, b) = abs(a - b) < 1e-6;
+function _kit_key_label(phone, spacer, rail_clear, fit) = str("phone=", phone, " spacer=", spacer, " rail_clear=", rail_clear, " fit=", fit);
 
 // The validated row for this combination. Stops with a message when CadQuery has no passing row for it.
-function pose_row(phone, spacer, rail_clear, fit) =
-    let(hits = [for (r = POSES) if (row_get(r, "phone") == phone && _same(row_get(r, "spacer"), spacer)
-                                    && _same(row_get(r, "rail_clear"), rail_clear) && _same(row_get(r, "fit"), fit)) r],
-        bad = [for (b = POSES_REJECTED) if (b[0] == phone && _same(b[1], spacer) && _same(b[2], rail_clear) && _same(b[3], fit)) b[4]])
+function kit_pose_row(phone, spacer, rail_clear, fit) =
+    let(hits = [for (r = KIT_POSES) if (kit_row_get(r, "phone") == phone && _kit_same(kit_row_get(r, "spacer"), spacer)
+                                    && _kit_same(kit_row_get(r, "rail_clear"), rail_clear) && _kit_same(kit_row_get(r, "fit"), fit)) r],
+        bad = [for (b = KIT_POSES_REJECTED) if (b[0] == phone && _kit_same(b[1], spacer) && _kit_same(b[2], rail_clear) && _kit_same(b[3], fit)) b[4]])
     assert(len(hits) == 1, len(bad) > 0
-        ? str("No validated pose for ", _key_label(phone, spacer, rail_clear, fit), ": CadQuery rejected it (", bad[0], ")")
-        : str("No validated pose for ", _key_label(phone, spacer, rail_clear, fit),
+        ? str("No validated pose for ", _kit_key_label(phone, spacer, rail_clear, fit), ": CadQuery rejected it (", bad[0], ")")
+        : str("No validated pose for ", _kit_key_label(phone, spacer, rail_clear, fit),
               ". Offered: @OFFERED@"))
     hits[0];
 '''
