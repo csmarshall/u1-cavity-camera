@@ -276,6 +276,7 @@ class Kit:
         # the wedge pad centre (mount x turn_x, set by build_direct_pose), cable out its +X short end
         self.case_turn = 0
         self.turn_x = 0.0
+        self.turn_dx = 0.0
         self.g.cradle_x0, self.g.cradle_x1 = -(half - self.mp.end_margin), half - self.mp.end_margin
         # The kit plate has no hinge arms: it sits between two ribs on the lip
         hp = kp.rib_spacing / 2 - kp.rib_clear
@@ -891,11 +892,12 @@ class Kit:
     def to_mount_frame(self, part: cq.Workplane, rot: int = 0) -> cq.Workplane:
         """
         Case part (outer floor at Z=0) -> mount frame (outer floor at g.floor_bot), turned `rot` deg about the lens axis.
-        Wide case (case_turn != 0): the case is also turned case_turn deg on its back and centred on the
-        wedge pad (mount x = turn_x), so the same wedge holds it with its long axis across the wall.
+        Wide case (case_turn != 0): the case is also turned case_turn deg on its back with its lens on the
+        wedge pad centre line (mount x = turn_x; the case slides turn_dx along its length so the lens, not the
+        case middle, sits there: Charles, 2026-12-07, lens centred on the plate).
         """
         if self.case_turn:
-            return (part.rotate((0, 0, 0), (0, 0, 1), rot + self.case_turn)
+            return (part.translate((-self.turn_dx, 0, 0)).rotate((0, 0, 0), (0, 0, 1), rot + self.case_turn)
                     .translate((self.turn_x, 0, self.g.floor_bot)))
         return part.rotate((0, 0, 0), (0, 0, 1), rot).translate((0, 0, self.g.floor_bot))
 
@@ -903,7 +905,7 @@ class Kit:
         """Inverse of to_mount_frame: mount frame -> case frame (outer floor at Z=0)."""
         if self.case_turn:
             return (part.translate((-self.turn_x, 0, -self.g.floor_bot))
-                    .rotate((0, 0, 0), (0, 0, 1), -(rot + self.case_turn)))
+                    .rotate((0, 0, 0), (0, 0, 1), -(rot + self.case_turn)).translate((self.turn_dx, 0, 0)))
         return part.translate((0, 0, -self.g.floor_bot)).rotate((0, 0, 0), (0, 0, 1), -rot)
 
     def setup_slide(self, angle: float, vname: str, rot: int, held_mount: List[cq.Workplane]) -> Dict:
@@ -1348,6 +1350,7 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     if kit.case_turn:
         # Wide case: centred on the pad, wherever the case back meets rail height at this pose
         kit.turn_x = kit.rail_height_x(angle)
+        kit.turn_dx = p.lens_x
         log.info("Wide case: turned %d deg on its back, centred at mount x %.2f", kit.case_turn, kit.turn_x)
     if spacer:
         need = kp.rail_h + kp.rail_clear + kp.carrier_wall
