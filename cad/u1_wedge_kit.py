@@ -271,6 +271,11 @@ class Kit:
         self.rail_y = 0.0                             # rail / slot offset out from the plate face: the spacer's front rail
         self.spacer_t = 0.0                           # spacer between plate and wedge, mm (0 = none)
         self.stack_fits: List[float] = []             # spacer-stack totals that fit, set by build_direct_pose
+        # Wide case (#18, Charles 2026-12-07: "take the mount you had and just rotate the case 90 deg"):
+        # the portrait final's wedge and pose unchanged, the case turned case_turn deg on its back about
+        # the wedge pad centre (mount x turn_x, set by build_direct_pose), cable out its +X short end
+        self.case_turn = 0
+        self.turn_x = 0.0
         self.g.cradle_x0, self.g.cradle_x1 = -(half - self.mp.end_margin), half - self.mp.end_margin
         # The kit plate has no hinge arms: it sits between two ribs on the lip
         hp = kp.rib_spacing / 2 - kp.rib_clear
@@ -709,8 +714,11 @@ class Kit:
             v = self.posed(cq.Workplane().add(cq.Vertex.makeVertex(x, y, g.floor_bot)), angle).val()
             return cq.Vector(*v.toTuple())
 
-        lower = sorted([pad(xk + hp, -w), pad(xk + hp, w)], key=lambda v: v.x)   # (-X, +X) in world
-        upper = sorted([pad(xk - hp, -w), pad(xk - hp, w)], key=lambda v: v.x)
+        # Pad extent across (dx, mount x) and along (dy, mount y) the case back. Wide case: the case is
+        # turned 90 deg on the same pad centre, so the pad turns with it (the case is only 2*w tall now)
+        dx, dy = (w, hp) if self.case_turn else (hp, w)
+        lower = sorted([pad(xk + dx, -dy), pad(xk + dx, dy)], key=lambda v: v.x)   # (-X, +X) in world
+        upper = sorted([pad(xk - dx, -dy), pad(xk - dx, dy)], key=lambda v: v.x)
         if not (upper[0].z > lower[0].z):
             raise RuntimeError(f"{angle:.0f} deg: expected the case -X end to be up in portrait-below")
         log.debug("%.0f deg, drop %.0f: wedge attaches at cradle pocket x=%.1f", angle, self.drop, xk)
@@ -753,7 +761,12 @@ class Kit:
             flare = None
             for sgn in (1, -1):
                 prof = [(sgn * hw, fb + 0.01), (sgn * (hw + 300), fb - 300), (sgn * 600, fb - 300), (sgn * 600, fb + 0.01)]
-                side = cq.Workplane("YZ", origin=(-500, 0, 0)).polyline(prof).close().extrude(1000)
+                if self.case_turn:
+                    # Wide case: its long edges run along mount y at x = turn_x +/- hw
+                    prof = [(self.turn_x + u, z) for u, z in prof]
+                    side = cq.Workplane("XZ", origin=(0, 500, 0)).polyline(prof).close().extrude(1000)
+                else:
+                    side = cq.Workplane("YZ", origin=(-500, 0, 0)).polyline(prof).close().extrude(1000)
                 flare = side if flare is None else flare.union(side)
             return _clean(hull.cut(past_back).cut(self.posed(flare, angle)).cut(self.vslot(ya)))
         if self.half_w is not None:
@@ -876,11 +889,21 @@ class Kit:
         return replace(self.variants[vname], floor=self.variants[vname].floor + self.mp.fit + self.mp.floor_t)
 
     def to_mount_frame(self, part: cq.Workplane, rot: int = 0) -> cq.Workplane:
-        """Case part (outer floor at Z=0) -> mount frame (outer floor at g.floor_bot), turned `rot` deg about the lens axis."""
+        """
+        Case part (outer floor at Z=0) -> mount frame (outer floor at g.floor_bot), turned `rot` deg about the lens axis.
+        Wide case (case_turn != 0): the case is also turned case_turn deg on its back and centred on the
+        wedge pad (mount x = turn_x), so the same wedge holds it with its long axis across the wall.
+        """
+        if self.case_turn:
+            return (part.rotate((0, 0, 0), (0, 0, 1), rot + self.case_turn)
+                    .translate((self.turn_x, 0, self.g.floor_bot)))
         return part.rotate((0, 0, 0), (0, 0, 1), rot).translate((0, 0, self.g.floor_bot))
 
     def from_mount_frame(self, part: cq.Workplane, rot: int = 0) -> cq.Workplane:
         """Inverse of to_mount_frame: mount frame -> case frame (outer floor at Z=0)."""
+        if self.case_turn:
+            return (part.translate((-self.turn_x, 0, -self.g.floor_bot))
+                    .rotate((0, 0, 0), (0, 0, 1), -(rot + self.case_turn)))
         return part.translate((0, 0, -self.g.floor_bot)).rotate((0, 0, 0), (0, 0, 1), -rot)
 
     def setup_slide(self, angle: float, vname: str, rot: int, held_mount: List[cq.Workplane]) -> Dict:
@@ -1296,6 +1319,13 @@ def final_pose(kit: Kit, vname: str, rot: int, spacer: float) -> Tuple[Tuple[flo
     return (a, round(dy + n * ca, 2), round(dz - n * sa, 2), sh), n
 
 
+def wide_cable_tag(kit: Kit, angle: float, rot: int) -> str:
+    """Which world side (seen from the front, +X = right) the wide case's cable end points to: "_cableR" / "_cableL"."""
+    xs = [kit.posed(kit.to_mount_frame(cq.Workplane().add(cq.Vertex.makeVertex(x, 0, 0)), rot), angle).val().X
+          for x in (0.0, 10.0)]
+    return "_cableR" if xs[1] > xs[0] else "_cableL"
+
+
 def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz: float, shift: float,
                       vname: str, rot: int, out: str, spacer: float = 0.0) -> List[str]:
     """
@@ -1315,6 +1345,10 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     p = kit.direct_params(vname)
     kit.half_w = p.out_w / 2
     kit.spacer_t = kit.rail_y = spacer
+    if kit.case_turn:
+        # Wide case: centred on the pad, wherever the case back meets rail height at this pose
+        kit.turn_x = kit.rail_height_x(angle)
+        log.info("Wide case: turned %d deg on its back, centred at mount x %.2f", kit.case_turn, kit.turn_x)
     if spacer:
         need = kp.rail_h + kp.rail_clear + kp.carrier_wall
         if spacer < need - 1e-6:
@@ -1387,7 +1421,7 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     log.info("Direct pose self-check passed: case fit, lens clear, cover/plate/toolhead/window clear, rail fit, printable")
     os.makedirs(out, exist_ok=True)
     tag = f"{angle:g}deg_dy{dy:g}_dz{dz:g}_shift{shift:g}" + (f"_spacer{spacer:g}" if spacer else "")
-    vtag = vname.replace("+", "p").replace("-", "m")
+    vtag = vname.replace("+", "p").replace("-", "m") + (f"_wide{wide_cable_tag(kit, angle, rot)}" if kit.case_turn else "")
     ptag = "" if p.protector_phone == KitParams.protector_phone else f"_{p.protector_phone}"
     pads = case.build_tpu_pads(p)
     files = {f"pose_casewedge_{vtag}_{tag}{ptag}.stl": case.print_base(p, body),
@@ -1635,6 +1669,10 @@ def main() -> None:
     ap.add_argument("--case", default=KitParams.chosen_case,
                     help="case variant and turn for --pose, VARIANT:0|180 (default side+Y:180 = cable out the +X "
                          "side face by the top end, the X+ Y+ corner)")
+    ap.add_argument("--wide", type=int, choices=[90, -90],
+                    help="with bare --pose: the wide case (#18). The portrait final's pose and wedge (from --case), "
+                         "with the end-exit case turned this many degrees on its back about the wedge pad, cable out "
+                         "its plug-end short side; the file name says which side (cableR/cableL, seen from the front)")
     ap.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"),
                     choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     args = ap.parse_args()
@@ -1660,8 +1698,13 @@ def main() -> None:
             pose, n = final_pose(kit, vname, int(rot), args.spacer)
             log.info("Final pose %s (spacer %g, standoff %.1f)", pose, args.spacer, n)
             kit.spacer_t = kit.rail_y = 0.0
+            if args.wide:
+                # Same pose and wedge as the portrait final above; only the case turns (and exits at its end)
+                kit.case_turn, vname, rot = args.wide, "end", "0"
             build(kit, plate, *pose, vname=vname, rot=int(rot), out=args.out, spacer=args.spacer)
             return
+        if args.wide:
+            raise SystemExit("--wide takes the portrait final's pose: use it with a bare --pose")
         if args.spacer and args.pose is not None:
             # Out by the spacer, then up as far as the gap under the plate and the window allow
             pose = spacer_pose(kit, pose, vname, int(rot), args.spacer)
