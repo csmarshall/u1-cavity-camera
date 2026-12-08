@@ -23,8 +23,8 @@ PROD = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
 OBJ_PATH = "/3D/Objects/object_1.model"
 
 
-def _mesh_xml(shape: cq.Workplane, tol: float, ang: float) -> Tuple[str, int]:
-    """<mesh> of a shape (all its solids), and its triangle count."""
+def shape_arrays(shape: cq.Workplane, tol: float = 0.02, ang: float = 0.1) -> Tuple[list, list]:
+    """(vertices, triangles) of a shape (all its solids), welded: the arrays write_plate takes."""
     # OCC tessellates face by face, repeating the vertices along shared edges; weld them (to 1e-5 mm)
     # so the mesh is closed, as a 3MF reader expects (unwelded, Orca saw 24k open edges)
     verts, index, tris = [], {}, []
@@ -41,15 +41,12 @@ def _mesh_xml(shape: cq.Workplane, tol: float, ang: float) -> Tuple[str, int]:
             ia, ib, ic = remap[a], remap[b], remap[c]
             if ia != ib and ib != ic and ia != ic:
                 tris.append((ia, ib, ic))
-    out = io.StringIO()
-    out.write("<mesh><vertices>")
-    for x, y, z in verts:
-        out.write(f'<vertex x="{x:.5f}" y="{y:.5f}" z="{z:.5f}"/>')
-    out.write("</vertices><triangles>")
-    for a, b, c in tris:
-        out.write(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>')
-    out.write("</triangles></mesh>")
-    return out.getvalue(), len(tris)
+    return verts, tris
+
+
+def _mesh_xml(shape: cq.Workplane, tol: float, ang: float) -> Tuple[str, int]:
+    """<mesh> of a shape (all its solids), and its triangle count."""
+    return _arrays_xml(*shape_arrays(shape, tol, ang))
 
 
 def write(path: str, name: str, parts: list, tol: float = 0.02, ang: float = 0.1) -> None:

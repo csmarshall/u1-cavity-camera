@@ -239,6 +239,9 @@ class Params:
     tag_h_max: float = 4.0       # part name letter height, if the band allows
     label_margin: float = 0.5    # clear of the band's edges (ledges, rails)
     label_depth: float = 0.4     # engraving depth
+    # The case floor label turned in place, deg (0 or 180), so it reads upright where the case is
+    # mounted: the kit sets 180 for the wide case, whose floor faces the bed upside down (#18)
+    case_label_turn: int = 0
 
     # --- Snap test coupon ---
     # The hooks flex across FDM layer lines (lid prints face down, arms stand
@@ -631,6 +634,8 @@ def validate(p: Params) -> None:
                 raise ValueError(f"two {p.label_h} mm model rows do not fit the {2 * half:.1f} mm band in the {part}")
         if p.lid_t - p.label_depth < 0.8 or p.floor - p.label_depth < 0.8:
             raise ValueError("label engraving leaves under 0.8 mm of lid or floor")
+        if p.case_label_turn not in (0, 180):
+            raise ValueError(f"case_label_turn must be 0 or 180, got {p.case_label_turn}")
     if p.cav_w / 2 - p.ledge_gap - p.ledge_w - p.ledge_gusset < p.lens_block / 2 and \
             any(x0 < p.lens_x + p.lens_block / 2 and x1 > p.lens_x - p.lens_block / 2 for x0, x1 in p.ledge_xs):
         raise ValueError("hold-down ledge overlaps the lens block")
@@ -870,12 +875,18 @@ def build_label(p: Params, part: str):
     runs, half, z, nz = label_zone(p, part)
     tag = p.lid_tag if part == "lid" else p.case_tag
     up = (0, -1, 0) if nz < 0 else (0, 1, 0)          # the face's plane 'up', in world Y
+    xdir = 1
+    if part == "case" and p.case_label_turn == 180:
+        # Each line turned 180 deg in place: reads the other way along X, rows swap, and the runs swap
+        # so it still reads model first, then the part name
+        up, xdir = (0, -up[1], 0), -1
+        runs = runs[::-1]
     out = None
 
     def text(xc, dy, line, h):
         # Start 0.01 mm proud of the face (outward, along nz) so the cut opens through it; the old
         # `z - nz * 0.01` started 0.01 mm inside and left every label a sealed void under a skin
-        plane = cq.Plane(origin=(xc, p.lens_y + up[1] * dy, z + nz * 0.01), xDir=(1, 0, 0), normal=(0, 0, nz))
+        plane = cq.Plane(origin=(xc, p.lens_y + up[1] * dy, z + nz * 0.01), xDir=(xdir, 0, 0), normal=(0, 0, nz))
         return cq.Workplane(plane).text(line, h, -(p.label_depth + 0.01), kind="bold",
                                         halign="center", valign="center", combine=False, clean=False)
     (m0, m1), (t0, t1) = runs

@@ -34,6 +34,7 @@ import json
 import logging
 import math
 import os
+import tempfile
 from dataclasses import dataclass, asdict, replace
 from typing import Dict, List, Tuple
 
@@ -280,6 +281,7 @@ class Kit:
         self.case_turn = 0
         self.turn_x = 0.0
         self.turn_dx = 0.0
+        self.label_turn = 0                           # case floor label turn (case.Params.case_label_turn)
         self.g.cradle_x0, self.g.cradle_x1 = -(half - self.mp.end_margin), half - self.mp.end_margin
         # The kit plate has no hinge arms: it sits between two ribs on the lip
         hp = kp.rib_spacing / 2 - kp.rib_clear
@@ -890,7 +892,8 @@ class Kit:
         face (g.floor_bot) and the lens stays where the pose put it; the extra floor holds the
         key pockets and the flush M3 heads the cradle floor used to.
         """
-        return replace(self.variants[vname], floor=self.variants[vname].floor + self.mp.fit + self.mp.floor_t)
+        return replace(self.variants[vname], floor=self.variants[vname].floor + self.mp.fit + self.mp.floor_t,
+                       case_label_turn=self.label_turn)
 
     def to_mount_frame(self, part: cq.Workplane, rot: int = 0) -> cq.Workplane:
         """
@@ -1331,6 +1334,72 @@ def wide_cable_tag(kit: Kit, angle: float, rot: int) -> str:
     return "_cableR" if xs[1] > xs[0] else "_cableL"
 
 
+# Snapmaker U1 bed, mm: objects are laid out in a row about its centre, PLATE_GAP apart
+U1_BED = (270.0, 270.0)
+PLATE_GAP = 10.0
+
+
+def _stl_arrays(shape: cq.Workplane, what: str) -> Tuple[list, list]:
+    """
+    (vertices, triangles) of a shape meshed exactly as its STL is (same exporter and tolerances), and
+    refused unless closed: per-solid tessellation left a 4-edge T-junction on the spacer-5 wide case.
+    """
+    import trimesh
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "part.stl")
+        cq.exporters.export(shape, path, tolerance=0.02, angularTolerance=0.1)
+        m = trimesh.load(path, force="mesh")
+    m.merge_vertices()
+    if not (m.is_watertight and m.is_winding_consistent):
+        raise RuntimeError(f"{what}: mesh for the plate 3MF is not closed")
+    return m.vertices.tolist(), m.faces.tolist()
+
+
+def write_parts_plate(path: str, objects: List[Tuple[str, list]]) -> None:
+    """
+    One Orca plate of print-frame objects [(name, [(part name, shape, extruder), ...]), ...], laid
+    in a row across the bed centre. Each object's parts stay registered to each other; the check
+    refuses a row wider or deeper than the bed and any object off the bed surface.
+    """
+    import multipart_3mf
+    boxes = []
+    for name, parts in objects:
+        bb = cq.Compound.makeCompound([s_ for _, shape, _ in parts for s_ in shape.solids().vals()]).BoundingBox()
+        zmin = min(_exact_zmin(shape) for _, shape, _ in parts)    # OCC's bounding box is padded; this is not
+        if abs(zmin) > 1e-3:
+            raise RuntimeError(f"{name} is not on the bed (zmin {zmin:.3f})")
+        boxes.append(bb)
+    width = sum(b.xlen for b in boxes) + PLATE_GAP * (len(boxes) - 1)
+    depth = max(b.ylen for b in boxes)
+    if width > U1_BED[0] or depth > U1_BED[1]:
+        raise RuntimeError(f"parts row {width:.0f} x {depth:.0f} mm does not fit the {U1_BED[0]:.0f} mm bed")
+    x = (U1_BED[0] - width) / 2
+    plate = []
+    for (name, parts), bb in zip(objects, boxes):
+        at = (x - bb.xmin, U1_BED[1] / 2 - (bb.ymin + bb.ymax) / 2)
+        plate.append({"name": name, "at": at, "parts": [(pn, _stl_arrays(shape, pn), e) for pn, shape, e in parts]})
+        log.debug("Plate %s at x %.1f..%.1f", name, x, x + bb.xlen)
+        x += bb.xlen + PLATE_GAP
+    multipart_3mf.write_plate(path, plate)
+
+
+def label_up_z(kit: Kit, p: case.Params, angle: float, rot: int) -> float:
+    """
+    World Z of the case floor label's first model row minus that of its second, from the engraved
+    glyphs themselves: positive when the label reads upright (first row on top) as mounted.
+    """
+    runs, _, _, _ = case.label_zone(p, "case")
+    m0, m1 = runs[1] if p.case_label_turn == 180 else runs[0]      # build_label swaps the runs when turned
+
+    def zc(q: case.Params) -> float:
+        # The model-run glyphs only (the part name is the same in both labels), as mounted
+        sols = [s_ for s_ in case.build_label(q, "case").solids().vals() if m0 <= s_.Center().x <= m1]
+        world = kit.posed(kit.to_mount_frame(cq.Workplane().add(sols), rot), angle).solids().vals()
+        return sum(s_.Center().z * s_.Volume() for s_ in world) / sum(s_.Volume() for s_ in world)
+    # Both rows' centroid sits midway between the rows, so the first row alone is half the gap above it
+    return 2 * (zc(replace(p, model_label=p.model_label[:1])) - zc(p))
+
+
 def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz: float, shift: float,
                       vname: str, rot: int, out: str, spacer: float = 0.0) -> List[str]:
     """
@@ -1355,6 +1424,16 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
         kit.turn_x = kit.rail_height_x(angle)
         kit.turn_dx = p.lens_x
         log.info("Wide case: turned %d deg on its back, centred at mount x %.2f", kit.case_turn, kit.turn_x)
+        # Its floor label runs level across the printer: turn it so it reads upright as mounted (Charles, 2026-12-08)
+        if p.model_label:
+            kit.label_turn = 0
+            if label_up_z(kit, kit.direct_params(vname), angle, rot) < 0:
+                kit.label_turn = 180
+            p = kit.direct_params(vname)
+            dz_rows = label_up_z(kit, p, angle, rot)
+            log.debug("Case label turned %d deg: first row %.2f mm above the second as mounted", kit.label_turn, dz_rows)
+            if dz_rows <= 0:
+                raise RuntimeError(f"case label reads upside down as mounted (rows {dz_rows:.2f} mm)")
     if spacer:
         need = kp.rail_h + kp.rail_clear + kp.carrier_wall
         if spacer < need - 1e-6:
@@ -1479,6 +1558,13 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
     threemf = os.path.join(out, f"pose_lid_{vtag}{ptag}.3mf")
     multipart_3mf.write(threemf, f"lid {vtag}{ptag}", [("lid (rigid)", lid_p, 1), ("hold-down pads (TPU)", pads_p, 2)])
     paths.append(threemf)
+    if kit.case_turn:
+        # The wide case's own parts on one plate (Charles, 2026-12-08): case + wedge, and the lid with its
+        # TPU pads as one two-material object. The wall plate is the portrait one, so it is not repeated here
+        plate3mf = os.path.join(out, f"pose_parts_{vtag}_{tag}{ptag}.3mf")
+        write_parts_plate(plate3mf, [(f"case + wedge {vtag}", [("case + wedge (rigid)", files[f"pose_casewedge_{vtag}_{tag}{ptag}.stl"], 1)]),
+                                     (f"lid {vtag}{ptag}", [("lid (rigid)", lid_p, 1), ("hold-down pads (TPU)", pads_p, 2)])])
+        paths.append(plate3mf)
     for name, shape in {**files, **view_files}.items():
         path = os.path.join(out, name)
         # Print files fine; viewer meshes coarser (the engraved labels are dense and the page has a size limit)
