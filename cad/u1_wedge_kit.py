@@ -1397,7 +1397,7 @@ def label_up_z(kit: Kit, p: case.Params, angle: float, rot: int) -> float:
         world = kit.posed(kit.to_mount_frame(cq.Workplane().add(sols), rot), angle).solids().vals()
         return sum(s_.Center().z * s_.Volume() for s_ in world) / sum(s_.Volume() for s_ in world)
     # Both rows' centroid sits midway between the rows, so the first row alone is half the gap above it
-    return 2 * (zc(replace(p, model_label=p.model_label[:1])) - zc(p))
+    return 2 * (zc(replace(p, model_label=p.label_rows[:1])) - zc(p))
 
 
 def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz: float, shift: float,
@@ -1425,7 +1425,7 @@ def build_direct_pose(kit: Kit, plate: cq.Workplane, angle: float, dy: float, dz
         kit.turn_dx = p.lens_x
         log.info("Wide case: turned %d deg on its back, centred at mount x %.2f", kit.case_turn, kit.turn_x)
         # Its floor label runs level across the printer: turn it so it reads upright as mounted (Charles, 2026-12-08)
-        if p.model_label:
+        if p.label_rows:
             kit.label_turn = 0
             if label_up_z(kit, kit.direct_params(vname), angle, rot) < 0:
                 kit.label_turn = 180

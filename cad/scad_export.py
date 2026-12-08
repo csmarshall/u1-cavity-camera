@@ -81,7 +81,8 @@ def case_params_scad() -> str:
         "/* [Case parameters] */",
     ]
     for name in CASE_FIELDS:
-        value = FINAL_KIT_OVERRIDES.get(name, getattr(p, name))
+        # model_label's default (None) means the derived rows: export what the case engraves
+        value = FINAL_KIT_OVERRIDES.get(name, p.label_rows if name == "model_label" else getattr(p, name))
         note = "  // final kit; the Params default differs" if name in FINAL_KIT_OVERRIDES else ""
         lines.append(f"{name} = {scad_literal(value)};{note}")
     lines += ["", "/* [Hidden] */", "// name, ring_d, ring_h, clear_d: the phone lens-protector ring table", "PHONES = ["]

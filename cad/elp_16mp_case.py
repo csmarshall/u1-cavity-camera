@@ -227,11 +227,13 @@ class Params:
     connector_l: float = 6.0
 
     # --- Labels, engraved inside both parts (Charles, 2026-11-30) ---
-    # So whoever has the case knows which camera goes in it, and which part is which: the model
-    # on two rows on one side, the part name (TOP / CASE) on the other. Lid: its underside between
+    # So whoever has the case knows what fits in it, and which part is which: the board size it
+    # holds on two rows on one side (Charles, 2026-12-08: the size, not a specific camera, so other
+    # boards of that size are known to fit), the part name (TOP / CASE) on the other. Lid: its underside between
     # the ledges (faces up as printed: a clean top surface). Case: the floor under the board (faces
     # down as printed: the letters are stroke-wide bridges).
-    model_label: tuple = ("ELP-USB16MP02", "-AF100 IMX298")
+    # The two rows: None = derived from pcb_l x pcb_w (label_rows); () = no label at all
+    model_label: tuple | None = None
     lid_tag: str = "TOP"
     case_tag: str = "CASE"
     label_h: float = 1.8         # model rows, letter height
@@ -283,6 +285,13 @@ class Params:
             # Derived: stop nubs, clearance, the bore, and a min web to the end block
             return self.stop_l + self.side_exit_gap + self.cable_w + 0.8
         return 0.0
+
+    @property
+    def label_rows(self) -> tuple:
+        """The label's two rows: model_label if given, else the board size the case holds."""
+        if self.model_label is not None:
+            return tuple(self.model_label)
+        return ("FITS BOARD", f"{self.pcb_l:g} x {self.pcb_w:g} mm")
 
     @property
     def cav_l(self): return self.pcb_l + 2 * self.fit
@@ -627,7 +636,7 @@ def validate(p: Params) -> None:
         raise ValueError("tpu_pad_style must be 'comb' or 'solid'")
     if p.tpu_pad_style == "comb" and p.comb_pitch - p.comb_blade_t * math.sqrt(2) < 0.4:
         raise ValueError("comb blades closer than one line: they would print as a solid block")
-    if p.model_label:
+    if p.label_rows:
         for part in ("lid", "case"):
             _, half, _, _ = label_zone(p, part)
             if 2 * p.label_h + p.label_gap > 2 * half:
@@ -870,7 +879,7 @@ def build_label(p: Params, part: str):
     centred in the first run, the part name (lid_tag / case_tag) as large as the band allows in
     the second, reading the right way round from inside the case. None when there is no label.
     """
-    if not p.model_label:
+    if not p.label_rows:
         return None
     runs, half, z, nz = label_zone(p, part)
     tag = p.lid_tag if part == "lid" else p.case_tag
@@ -891,7 +900,7 @@ def build_label(p: Params, part: str):
                                         halign="center", valign="center", combine=False, clean=False)
     (m0, m1), (t0, t1) = runs
     row = (p.label_h + p.label_gap) / 2
-    for dy, line in zip((row, -row), p.model_label):
+    for dy, line in zip((row, -row), p.label_rows):
         t = text((m0 + m1) / 2, dy, line, p.label_h)
         out = t if out is None else out.union(t)
     out = out.union(text((t0 + t1) / 2, 0.0, tag, min(p.tag_h_max, 2 * half)))
@@ -1217,7 +1226,7 @@ def self_check(p: Params, base: cq.Workplane, lid: cq.Workplane) -> None:
                    .polygon(6, p.nut_corner).extrude(p.nut_t))       # flats across X, as the pocket
             checks.update({f"screw {i} vs base": shank.intersect(base), f"screw {i} vs lid": shank.intersect(lid),
                            f"nut {i} vs base": nut.intersect(base), f"nut {i} vs lid": nut.intersect(lid)})
-    if p.model_label:
+    if p.label_rows:
         check_label(p, "lid", lid)
         check_label(p, "case", base)
     pads = build_tpu_pads(p)
