@@ -59,6 +59,9 @@ class KitParams:
     window_z: float = 40.0           # lip bottom edge up to the removable window's bottom edge (Charles, 2026-11-24)
     window_margin: float = 2.0       # nothing may come closer than this to the window line
     rib_clear: float = 1.0           # plate clearance to each rib
+    # The plate goes up on VHB only (Charles, 2026-12-07: remove the screw holes); True brings back the
+    # two countersunk M3 holes
+    plate_screws: bool = False
     # How much lower the camera hangs (its top end below the lip's bottom edge lets it
     # tuck back into the gap; costs depth). The viewer compares several.
     drop: float = 0.0
@@ -282,7 +285,7 @@ class Kit:
         hp = kp.rib_spacing / 2 - kp.rib_clear
         self.g.plate_x0, self.g.plate_x1 = -hp, hp
         inset = self.mp.screw_inset
-        self.g.screw_xs = lambda: (-hp + inset, hp - inset)
+        self.g.screw_xs = (lambda: (-hp + inset, hp - inset)) if kp.plate_screws else (lambda: ())
         if self.mp.plate_h > kp.lip_h:
             raise ValueError(f"plate_h {self.mp.plate_h} is taller than the lip ({kp.lip_h})")
         self.rail_c = self.mp.plate_h / 2
@@ -1707,7 +1710,10 @@ def main() -> None:
             build(kit, plate, *pose, vname=vname, rot=int(rot), out=args.out, spacer=args.spacer)
             return
         if args.wide:
-            raise SystemExit("--wide takes the portrait final's pose: use it with a bare --pose")
+            # Explicit pose for the wide case (its own standoff: it does not tuck under the lip)
+            kit.case_turn = args.wide
+            build(kit, plate, *pose, vname="end", rot=0, out=args.out, spacer=args.spacer)
+            return
         if args.spacer and args.pose is not None:
             # Out by the spacer, then up as far as the gap under the plate and the window allow
             pose = spacer_pose(kit, pose, vname, int(rot), args.spacer)
